@@ -991,6 +991,26 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 
     <!-- ☁ Cloud Backup Section -->
     <div class="set-section" id="ss-cloud">
+    <div class="set-card" id="liveCard">
+      <div class="sch"><span class="sch-t">⚡ Live - all phones together</span></div>
+      <div style="padding:14px;display:flex;flex-direction:column;gap:10px">
+        <div style="font-size:.72rem;color:var(--muted);line-height:1.6">
+          لما يكون Live شغّال: أي تعديل على أي موبايل بيبيّن على الباقي خلال ثواني. ما في Save ولا Load.
+        </div>
+        <div id="liveStatus" style="font-size:.78rem;color:var(--txt);font-weight:700">⚪ Live is OFF on this phone</div>
+        <div id="liveForm" style="display:flex;flex-direction:column;gap:8px">
+          <input type="email" id="liveEmail" style="background:var(--s3);border:1.5px solid var(--b2);border-radius:6px;padding:8px 10px;color:var(--txt);font-family:var(--sans);font-size:.82rem;outline:none" placeholder="Email (orders@iat.com)" autocomplete="username"/>
+          <input type="password" id="livePass" style="background:var(--s3);border:1.5px solid var(--b2);border-radius:6px;padding:8px 10px;color:var(--txt);font-family:var(--sans);font-size:.82rem;outline:none" placeholder="Password" autocomplete="current-password"/>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-teal" style="flex:1" id="liveOnBtn" onclick="LIVE.turnOn()">⚡ Turn on Live</button>
+          <button class="btn btn-ghost" style="flex:1;display:none" id="liveOffBtn" onclick="LIVE.turnOff()">Turn off Live</button>
+        </div>
+        <div style="background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.2);border-radius:8px;padding:10px;font-size:.7rem;color:var(--red)">
+          ⚠ وقت Live شغّال: Load from OneDrive بيغيّر البيانات على كل الموبايلات
+        </div>
+      </div>
+    </div>
     <div class="set-card">
       <div class="sch"><span class="sch-t">☁ OneDrive Backup</span></div>
       <div style="padding:14px;display:flex;flex-direction:column;gap:10px">
@@ -8453,6 +8473,212 @@ function trPrint(){
   w.document.write(html); w.document.close();
 }
 document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} });
+</script>
+
+<!-- ══ ⚡ LIVE MODE: all phones share the same data through Firebase (project iat-wa-orders) ══ -->
+<script>
+const LIVE=(()=>{
+  const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
+  const V='10.12.0', COL='iat';
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to'];
+  const KSET=new Set(KEYS);
+  const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
+  let fb=null, db=null, auth=null, unsub=null, user=null;
+  let state='off';           // off | signin | live | offline | saving | error
+  const pending=new Map();   // key -> json string waiting to be written
+  let flushT=null, refreshT=null, inFlight=0;
+  const on=()=>localStorage.getItem('iat_live')==='1';
+
+  async function load(){
+    if(fb) return fb;
+    const app=await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+    const fa=await import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`);
+    const fs=await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+    const a=app.getApps().find(x=>x.name==='iatlive')||app.initializeApp(FC,'iatlive');
+    auth=fa.getAuth(a);
+    try{ db=fs.initializeFirestore(a,{localCache:fs.persistentLocalCache({tabManager:fs.persistentMultipleTabManager()})}); }
+    catch(e){ db=fs.getFirestore(a); }
+    fb={fa,fs}; return fb;
+  }
+
+  // ── indicator ──
+  function paint(s){
+    if(s) state=s;
+    const ind=document.getElementById('onlineIndicator');
+    const st=document.getElementById('liveStatus');
+    const txt={off:['🟢','OneDrive mode'],signin:['🔑','Live: sign in needed (Settings → Cloud)'],live:['⚡','Live: connected'],
+               offline:['📴','Live: offline - changes will upload when back online'],saving:['⏳','Live: saving...'],error:['🔴','Live: error - see Settings → Cloud']}[state]||['🟢',''];
+    if(ind&&on()){ind.textContent=txt[0];ind.title=txt[1];}
+    if(st) st.textContent=(on()?txt[0]+' '+txt[1]:'⚪ Live is OFF on this phone')+(user?' · '+user.email:'');
+    const b1=document.getElementById('liveOnBtn'), b2=document.getElementById('liveOffBtn'), f=document.getElementById('liveForm');
+    if(b1) b1.style.display=on()&&state!=='signin'?'none':'';
+    if(b2) b2.style.display=on()?'':'none';
+    if(f) f.style.display=(on()&&state!=='signin')?'none':'flex';
+  }
+
+  // ── apply a value that came from another phone ──
+  function apply(k,val){
+    try{localStorage.setItem(k,JSON.stringify(val));}catch{}
+    switch(k){
+      case 'iat_orders': orders=val||[]; break;
+      case 'iat_to': tenderOrders=val||[]; break;
+      case 'iat_c': customers=val||[]; break;
+      case 'iat_p': products=val||[]; break;
+      case 'iat_d': drivers=val||[]; break;
+      case 'iat_tp': tenderProds=val||[]; break;
+      case 'iat_freq': freq=val||{}; break;
+      case 'iat_pg': priceGroups=val||[]; break;
+      case 'iat_cg': custGroups=val||{}; break;
+      case 'iat_inv': invoices=val||[]; break;
+      case 'iat_dispatch': _dispatched=val||{}; break;
+    }
+  }
+  const call=(f,...a)=>{try{if(typeof window[f]==='function')window[f](...a);}catch(e){console.warn('live refresh',f,e);}};
+  function refresh(){
+    clearTimeout(refreshT);
+    refreshT=setTimeout(()=>{
+      const a=document.activeElement;
+      if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&!a.closest('#pg-settings')){ refreshT=null; setTimeout(refresh,1500); return; } // don't disturb typing
+      const pg=(document.querySelector('.page.on')||{}).id||'';
+      call('updateBadges');
+      const p=pg.replace('pg-','');
+      if(p==='orders') call('renderOrders');
+      else if(p==='view-orders') call('renderViewOrders');
+      else if(p==='drivers'){ call('renderDriversPage'); try{if(drvBoardView)renderDrvBoard();}catch{} }
+      else if(p==='qty') call('renderQtyPage');
+      else if(p==='invoice'){ call('renderInvOrdersList'); call('renderInvoiceList'); }
+      else if(p==='tender'){ call('renderTenderOrdersList'); }
+      else if(p==='tender-orders') call('renderTOrdersPage');
+      else if(p==='tender-view') call('renderTenderViewList');
+      else if(p==='tqty') call('renderTQtyPage');
+      else if(p==='combined-qty') call('renderCombinedQtyPage');
+      else if(p==='report') call('renderReportPage');
+      else if(p==='dispatch') call('renderDispatch');
+      else if(p==='wa-send') call('initWASend');
+      else if(p==='settings'){ call('renderSettC'); call('renderSettP'); call('renderSettD'); call('renderSettTP'); call('renderCustGroupList'); }
+    },400);
+  }
+
+  // ── local change → Firestore ──
+  function local(k){
+    if(!on()||!KSET.has(k)||!user) return;
+    pending.set(k,localStorage.getItem(k));
+    clearTimeout(flushT); flushT=setTimeout(flush,350);
+  }
+  async function flush(){
+    clearTimeout(flushT); flushT=null;
+    if(!db||!user||!pending.size) return;
+    const {fs}=fb; const items=[...pending.entries()]; pending.clear();
+    paint('saving');
+    for(const [k,v] of items){
+      if(v&&v.length>900000){ toast('⚠ Live: "'+k+'" is too big to sync','err'); continue; }
+      inFlight++;
+      fs.setDoc(fs.doc(db,COL,k),{v:v==null?'null':v,ts:Date.now(),by:dev})
+        .then(()=>{ if(--inFlight===0) paint(navigator.onLine?'live':'offline'); })
+        .catch(e=>{ inFlight--; console.warn('live write',k,e); paint('error'); toast('Live save failed: '+(e.code||e.message),'err'); });
+    }
+    if(!navigator.onLine) paint('offline');
+  }
+
+  // ── Firestore → this phone ──
+  async function listen(){
+    const {fs}=fb;
+    if(unsub) unsub();
+    unsub=fs.onSnapshot(fs.collection(db,COL),{includeMetadataChanges:false},snap=>{
+      let changed=false;
+      snap.docChanges().forEach(ch=>{
+        if(ch.type==='removed') return;
+        const d=ch.doc; const k=d.id;
+        if(!KSET.has(k)||d.metadata.hasPendingWrites||pending.has(k)) return;
+        const raw=d.data().v;
+        if(raw===localStorage.getItem(k)) return;
+        let val; try{val=JSON.parse(raw);}catch{return;}
+        apply(k,val); changed=true;
+      });
+      if(changed) refresh();
+      if(!inFlight) paint(snap.metadata.fromCache&&!navigator.onLine?'offline':'live');
+    },e=>{ console.warn('live listen',e); paint('error'); toast('Live: '+(e.code||e.message),'err'); });
+  }
+
+  async function start(){
+    try{
+      await load();
+      fb.fa.onAuthStateChanged(auth,u=>{
+        user=u;
+        if(!on()) { paint(); return; }
+        if(u){ localStorage.removeItem('iat_dirty'); listen(); paint('live'); }
+        else { if(unsub){unsub();unsub=null;} paint('signin'); }
+      });
+    }catch(e){ console.warn('live start',e); paint('error'); }
+  }
+
+  async function signIn(){
+    const em=(document.getElementById('liveEmail')||{}).value?.trim();
+    const pw=(document.getElementById('livePass')||{}).value||'';
+    if(user&&(!em||em===user.email)) return user;
+    if(!em||!pw) throw new Error('Enter email and password');
+    const c=await fb.fa.signInWithEmailAndPassword(auth,em,pw);
+    user=c.user; const p=document.getElementById('livePass'); if(p) p.value='';
+    return user;
+  }
+
+  // ── turn Live on: load the shared data, or start it from this phone if it's empty ──
+  async function turnOn(){
+    try{
+      paint('saving');
+      await load();
+      try{ await auth.authStateReady(); }catch{}
+      if(!user) user=auth.currentUser;
+      await signIn();
+      const {fs}=fb;
+      const snap=await fs.getDocs(fs.collection(db,COL));
+      const docs=snap.docs.filter(d=>KSET.has(d.id));
+      if(!docs.length){
+        confDlg('Live is empty. Start Live with the data on THIS phone? (orders, customers, products, drivers...)',async()=>{
+          localStorage.setItem('iat_live','1');
+          KEYS.forEach(k=>{ const v=localStorage.getItem(k); if(v!=null) pending.set(k,v); });
+          await flush(); localStorage.removeItem('iat_dirty');
+          listen(); paint('live'); toast('⚡ Live is ON - other phones can join now','ok');
+        });
+        paint(); return;
+      }
+      confDlg('Turn on Live? The data on this phone will be replaced by the shared live data.',()=>{
+        docs.forEach(d=>{ try{ apply(d.id,JSON.parse(d.data().v)); }catch{} });
+        localStorage.setItem('iat_live','1'); localStorage.removeItem('iat_dirty');
+        listen(); paint('live'); refresh(); toast('⚡ Live is ON','ok');
+      });
+      paint();
+    }catch(e){
+      paint(on()?'error':'off');
+      const m=e.code==='auth/invalid-credential'||e.code==='auth/wrong-password'?'Wrong email or password':(e.code==='permission-denied'?'This account is not allowed (Firestore rules)':(e.code||e.message));
+      toast('Live: '+m,'err');
+    }
+  }
+  function turnOff(){
+    confDlg('Turn off Live on this phone? It goes back to OneDrive Save/Load.',()=>{
+      localStorage.removeItem('iat_live'); if(unsub){unsub();unsub=null;}
+      const ind=document.getElementById('onlineIndicator'); if(ind){ind.textContent='🟢';ind.title='Online';}
+      paint('off'); toast('Live is OFF on this phone','ok');
+    });
+  }
+  function info(){ toast(document.getElementById('onlineIndicator')?.title||'Live','ok'); if(pending.size) flush(); }
+
+  // ── hook into the app without touching its code ──
+  const _set=LS.set;
+  LS.set=(k,v)=>{ _set(k,v); local(k); };
+  const _md=markDirty;
+  markDirty=function(){ if(on()) return; return _md.apply(this,arguments); };
+  const _as=autoSyncSave;
+  autoSyncSave=function(){ if(on()){ info(); return; } return _as.apply(this,arguments); };
+  const _uos=updateOnlineStatus;
+  updateOnlineStatus=function(){ if(on()){ paint(navigator.onLine?(state==='offline'?'live':state):'offline'); if(navigator.onLine&&pending.size) flush(); return; } return _uos.apply(this,arguments); };
+  window.addEventListener('online',()=>{ if(on()) updateOnlineStatus(); });
+  window.addEventListener('offline',()=>{ if(on()) updateOnlineStatus(); });
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&pending.size) flush(); });
+
+  if(on()) start(); else setTimeout(()=>paint('off'),500);
+  return {turnOn,turnOff,info,flush,get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
+})();
 </script>
 
 </body>
