@@ -8246,6 +8246,8 @@ const trSheetName=()=>LS.get('iat_tr_sheetname','tender order');
 const trSaveOrd=o=>{ _trOrd=o; _trOrdDay=trDay(); LS.set('iat_tr_orders_'+_trOrdDay,o); };
 const trIn=()=>Object.assign({n:'',open:'',ret:'',close:'',trim:'',waste:''},LS.get(trKey(),{})||{});
 const trMan=()=>{const m=LS.get(trManKey(),[]);return Array.isArray(m)?m:[];};
+const trRmKey=()=>'iat_tr_rm_'+trDay(), trRm=()=>{const m=LS.get(trRmKey(),[]);return Array.isArray(m)?m:[];};   // orders taken out of this report (by "num|customer")
+const trOK=r=>(r.num===''||r.num==null?'':r.num)+'|'+r.customer;
 function trKg(product,qty){                         // "KG" -> qty is kg ; "Zaki 400gr" -> qty trays x 0.4
   const q=trNum(qty), m=/(\d{3,4})\s*(?:gr|g|gm)?\b/i.exec(String(product||''));
   if(!m||/^\s*kg\s*$/i.test(String(product||''))) return q;
@@ -8303,22 +8305,37 @@ async function trList(path){
 async function trChoose(id,name,mod){
   LS.set('iat_tr_file_'+trDay(),{id,name:String(name).replace(/&#39;/g,"'"),mod});
   const ov=document.getElementById('trPickOv'); if(ov) ov.remove();
-  _trOrd=null; _trOrdDay=trDay(); LS.set('iat_tr_orders_'+_trOrdDay,null);
+  _trOrd=null; _trOrdDay=trDay(); LS.set('iat_tr_orders_'+_trOrdDay,null); LS.set(trRmKey(),[]);
   await trRead();
 }
-function trUseApp(){ const ov=document.getElementById('trPickOv'); if(ov) ov.remove(); LS.set('iat_tr_file_'+trDay(),null); trSaveOrd(trAppOrders()); toast('Using the orders saved in the app','ok'); trRender(); }
+// ── take the tender orders from a dated snapshot in the archive (OneDrive IAT_archive/) ──
+// The orders are copied into this report date only. The snapshot itself and the live orders are never changed.
+function trFromArchive(){
+  if(typeof ARC==='undefined'){ toast('Archive not available','err'); return; }
+  ARC.open(async name=>{
+    const data=await ARC.read(name);
+    const rows=(data.tenderOrders||[]).filter(o=>o&&o.product&&trNum(o.qty)>0).map(o=>({num:o.num||'',customer:o.customer||'',product:o.product,qty:trNum(o.qty)}));
+    LS.set('iat_tr_file_'+trDay(),null); LS.set(trRmKey(),[]);
+    trSaveOrd({src:'archive',file:ARC.label(name),read:Date.now(),rows});
+    toast('🗄 '+rows.length+' tender order lines from '+ARC.label(name),'ok'); trRender();
+  });
+}
+const trEnc=k=>encodeURIComponent(k).replace(/'/g,'%27');
+function trRmOrd(k){ k=decodeURIComponent(k); const m=trRm(), i=m.indexOf(k); if(i<0) m.push(k); else m.splice(i,1); LS.set(trRmKey(),m); trRender(); }
+function trUseApp(){ const ov=document.getElementById('trPickOv'); if(ov) ov.remove(); LS.set('iat_tr_file_'+trDay(),null); LS.set(trRmKey(),[]); trSaveOrd(trAppOrders()); toast('Using the orders saved in the app','ok'); trRender(); }
 function trCalc(){
   trOrdSync();
   const i=trIn(), man=trMan(), n=trNum(i.n), batches=n/TREP.BATCH;
   const calc={n,batches,raw:n*TREP.RAW,defrost:n*TREP.KG,chem:batches*TREP.CHEM,water:batches*TREP.WATER};
-  const rows=(_trOrd&&_trOrd.rows)||[];
+  const rm=trRm(), allRows=(_trOrd&&_trOrd.rows)||[], rows=allRows.filter(r=>!rm.includes(trOK(r)));
+  const removed=[...new Set(allRows.filter(r=>rm.includes(trOK(r))).map(trOK))];
   const byProd=new Map(), byOrd=new Map();
   rows.forEach(r=>{
     const kg=trKg(r.product,r.qty), pk=String(r.product).toLowerCase().replace(/\s+/g,' ').trim();
-    const ok=(r.num===''?'':r.num)+'|'+r.customer;
+    const ok=trOK(r);
     if(!byProd.has(pk)) byProd.set(pk,{name:r.product,qty:0,kg:0,ords:new Set()});
     const p=byProd.get(pk); p.qty+=r.qty; p.kg+=kg; p.ords.add(ok);
-    if(!byOrd.has(ok)) byOrd.set(ok,{num:r.num,customer:r.customer,kg:0,items:[],lines:[]});
+    if(!byOrd.has(ok)) byOrd.set(ok,{key:ok,num:r.num,customer:r.customer,kg:0,items:[],lines:[]});
     const o=byOrd.get(ok); o.kg+=kg; o.items.push(r.product+' × '+trF(r.qty)); o.lines.push({p:r.product,q:r.qty,kg});
   });
   const prods=[...byProd.values()].sort((a,b)=>b.kg-a.kg), ords=[...byOrd.values()].sort((a,b)=>(trNum(a.num)-trNum(b.num))||String(a.customer).localeCompare(String(b.customer)));
@@ -8329,7 +8346,7 @@ function trCalc(){
   const inp=calc.defrost+calc.chem+calc.water+open+ret+manIn;
   const out=ordersKg+manOrderKg+trim+close+manOut;
   const diff=out-inp, pct=inp?diff/inp*100:0;
-  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length};
+  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed};
 }
 function trVerdict(diff,pct){
   const z=Math.abs(pct)<0.05, c=z?'var(--muted)':(diff<0?'var(--red)':'var(--teal)');
@@ -8343,7 +8360,7 @@ function trRender(){
   const card=(t,body,col)=>`<div style="background:var(--s1);border:1px solid var(--b1);border-radius:10px;padding:10px 12px"><div style="font-size:.66rem;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;color:${col||'var(--blue2)'};margin-bottom:6px">${t}</div>${body}</div>`;
   const inp=(k,ph,w)=>`<input type="number" step="0.1" inputmode="decimal" value="${trEsc(r.i[k])}" placeholder="${ph}" onchange="trSet('${k}',this.value)" style="width:${w||'100%'};background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:7px;font-size:.8rem"/>`;
   const lab=(t,el)=>`<label style="display:flex;flex-direction:column;gap:3px;font-size:.62rem;color:var(--muted)">${t}${el}</label>`;
-  document.getElementById('trSub').textContent=trDay()+' · '+(_trOrd?(_trOrd.src==='excel'?trEsc(_trOrd.file||''):'orders saved in the app')+' · '+new Date(_trOrd.read).toTimeString().slice(0,5):'no orders file chosen');
+  document.getElementById('trSub').textContent=trDay()+' · '+(_trOrd?(_trOrd.src==='excel'?trEsc(_trOrd.file||''):_trOrd.src==='archive'?'🗄 archive '+trEsc(_trOrd.file||''):'orders saved in the app')+' · '+new Date(_trOrd.read).toTimeString().slice(0,5):'no orders file chosen');
   let h='';
   h+=card('1 · Cartons',
     `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Cartons used',inp('n','0'))}${lab('Date',`<input type="date" value="${trDay()}" onchange="trSetDate(this.value)" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.78rem"/>`)}</div>`
@@ -8353,10 +8370,11 @@ function trRender(){
   h+=card('2 · Balances, returns, trimming (typed by you, kg)',
     `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start',inp('open','0'))}${lab('Returns (added at start)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`,'var(--blue2)');
   const sums=r.prods.map(p=>`<tr><td style="padding:3px 0">${trEsc(p.name)}</td><td style="text-align:right">${p.ords.size}</td><td style="text-align:right">${trF(p.qty)}</td><td style="text-align:right"><b>${trF(p.kg)}</b></td></tr>`).join('');
-  const ords=r.ords.map(o=>line(`<b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}`,trF(o.kg)+' kg',trEsc(o.items.join(' · ')))).join('');
+  const ords=r.ords.map(o=>line(`<span onclick="trRmOrd('${trEnc(o.key)}')" title="Take this order out of the report" style="color:var(--red);cursor:pointer;padding:0 6px 0 0">✕</span><b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}`,trF(o.kg)+' kg',trEsc(o.items.join(' · ')))).join('')
+    +r.removed.map(k=>`<div style="display:flex;gap:8px;padding:3px 0;font-size:.7rem;color:var(--muted);border-bottom:1px dashed var(--b1)"><span onclick="trRmOrd('${trEnc(k)}')" title="Put it back" style="color:var(--teal);cursor:pointer">↩</span><s>${trEsc(k.replace('|',' '))}</s> <span>taken out</span></div>`).join('');
   const ff=trFile();
   h+=card('3 · Tender orders ('+r.orderCount+' orders)',
-    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><div style="flex:1;min-width:120px;font-size:.72rem">${ff?'📊 <b>'+trEsc(ff.name)+'</b>':(_trOrd&&_trOrd.src==='app'?'From the orders saved in the app':'<span style="color:var(--amber)">Choose the Excel file the orders come from</span>')}</div><button class="btn btn-teal btn-sm" onclick="trPick()" style="font-size:.7rem;padding:4px 10px">📂 ${ff?'Change':'Choose'} file</button></div>`
+    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><div style="flex:1;min-width:120px;font-size:.72rem">${ff?'📊 <b>'+trEsc(ff.name)+'</b>':(_trOrd&&_trOrd.src==='archive'?'🗄 From the archive: <b>'+trEsc(_trOrd.file||'')+'</b>':_trOrd&&_trOrd.src==='app'?'From the orders saved in the app':'<span style="color:var(--amber)">Choose the Excel file the orders come from</span>')}</div><button class="btn btn-teal btn-sm" onclick="trPick()" style="font-size:.7rem;padding:4px 10px">📂 ${ff?'Change':'Choose'} file</button><button class="btn btn-blue btn-sm" onclick="trFromArchive()" style="font-size:.7rem;padding:4px 10px">🗄 From archive</button></div>`
     +`<div style="font-size:.62rem;color:var(--muted);margin-bottom:6px">Sheet: <input value="${trEsc(trSheetName())}" onchange="LS.set('iat_tr_sheetname',this.value.trim()||'tender order')" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.68rem;width:120px"/> · the file is remembered for this date</div>`
     +(r.prods.length?`<table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="color:var(--muted);font-size:.62rem"><td>Product</td><td style="text-align:right">Orders</td><td style="text-align:right">Qty</td><td style="text-align:right">KG</td></tr>${sums}<tr style="border-top:1px solid var(--b2)"><td colspan="3" style="padding-top:4px"><b>Total orders</b></td><td style="text-align:right;padding-top:4px"><b>${trF(r.ordersKg)}</b></td></tr></table>`:'<div style="font-size:.74rem;color:var(--muted)">No tender orders found.</div>')
     +(ords?`<div style="margin-top:8px;font-size:.62rem;color:var(--muted)">Each order</div>${ords}`:''),'var(--teal)');
@@ -8807,13 +8825,14 @@ const ARC=(()=>{
     }
     return out.filter(f=>/\.json$/i.test(f.name)).map(f=>f.name.replace(/\.json$/i,'')).sort().reverse();
   }
-  async function open(){
+  async function open(onPick){
+    if(typeof onPick!=='function') onPick=null;
     const ov=document.createElement('div');
     ov.id='arcPicker';
     ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:2000;display:flex;align-items:center;justify-content:center';
     ov.innerHTML=`<div style="background:var(--s2);border:1px solid var(--b2);border-radius:14px;width:92%;max-width:380px;max-height:80vh;display:flex;flex-direction:column;overflow:hidden">
       <div style="padding:12px 14px;border-bottom:1px solid var(--b1);display:flex;align-items:center;gap:8px">
-        <b style="flex:1">🗄 Archive</b><input type="date" id="arcDate" style="background:var(--s1);color:var(--txt);border:1px solid var(--b2);border-radius:8px;padding:4px 6px">
+        <b style="flex:1">🗄 ${onPick?'Pick a snapshot':'Archive'}</b><input type="date" id="arcDate" style="background:var(--s1);color:var(--txt);border:1px solid var(--b2);border-radius:8px;padding:4px 6px">
         <span style="cursor:pointer;padding:4px 8px" id="arcClose">✕</span></div>
       <div id="arcList" style="overflow:auto;padding:8px 10px;font-size:.85rem">⏳ Loading...</div></div>`;
     document.body.appendChild(ov);
@@ -8833,20 +8852,29 @@ const ARC=(()=>{
         html+=`<div data-n="${esc(n)}" style="cursor:pointer;padding:9px 10px;margin:3px 0;border-radius:9px;background:var(--s1);border:1px solid ${n===cur?'var(--teal)':'var(--b1)'}">🕒 ${esc(label(n).slice(12))}${n===cur?'  · open now':''}</div>`;
       });
       box.innerHTML=html;
-      box.querySelectorAll('[data-n]').forEach(el=>el.onclick=()=>enter(el.getAttribute('data-n'),box));
+      box.querySelectorAll('[data-n]').forEach(el=>el.onclick=async()=>{
+        const n=el.getAttribute('data-n');
+        if(!onPick) return enter(n,box);
+        box.innerHTML='⏳ Reading '+esc(label(n))+'...';
+        try{ await onPick(n); close(); }catch(e){ box.innerHTML=`<div style="color:var(--red);padding:10px">✗ ${esc(e.message||e)}</div>`; }
+      });
     };
     dt.onchange=paint;
     try{ names=await list(); paint(); }
     catch(e){ box.innerHTML=`<div style="color:var(--red);padding:10px">✗ ${esc(e.message)}</div>`; }
   }
+  async function read(name){
+    const t=await tok(true);
+    const r=await fetch(`${G}${DIR}/${encodeURIComponent(name)}.json:/content`,{headers:{'Authorization':'Bearer '+t}});
+    if(!r.ok) throw new Error('open '+r.status);
+    const data=await r.json();
+    if(!data||!data.version||!Array.isArray(data.orders)) throw new Error('not a valid snapshot');
+    return data;
+  }
   async function enter(name,box){
     try{
       if(box) box.innerHTML='⏳ Opening '+esc(label(name))+'...';
-      const t=await tok(true);
-      const r=await fetch(`${G}${DIR}/${encodeURIComponent(name)}.json:/content`,{headers:{'Authorization':'Bearer '+t}});
-      if(!r.ok) throw new Error('open '+r.status);
-      const data=await r.json();
-      if(!data||!data.version||!Array.isArray(data.orders)) throw new Error('not a valid snapshot');
+      const data=await read(name);
       sessionStorage.setItem('iat_archive',JSON.stringify({name,data}));
       location.reload();
     }catch(e){
@@ -8894,7 +8922,7 @@ const ARC=(()=>{
 
   function init(){ if(isArc()) setupArchive(); else hookSaves(); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
-  return {snapshot:()=>snapshot(true),open,backToLive,get on(){return isArc();}};
+  return {snapshot:()=>snapshot(true),open,read,label,backToLive,get on(){return isArc();}};
 })();
 </script>
 </body>
