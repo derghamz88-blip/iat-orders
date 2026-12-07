@@ -1026,12 +1026,9 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
     </div>
     <div class="set-section" id="ss-d">
     <div class="set-card">
-      <div class="sch"><span class="sch-t">Drivers</span><span class="badge" id="dCnt">0</span><button class="btn btn-ghost btn-sm" style="font-size:.65rem;padding:2px 7px" onclick="sortList('d')">A→Z</button><button class="btn btn-teal btn-sm" style="font-size:.65rem;padding:2px 7px" id="syncDrvBtn" onclick="syncDriversFromProduction()">↻ Sync</button></div>
+      <div class="sch"><span class="sch-t">Drivers</span><span class="badge" id="dCnt">0</span><button class="btn btn-teal btn-sm" style="font-size:.65rem;padding:2px 7px" id="syncDrvBtn" onclick="syncDriversFromProduction(true)">↻ Sync</button></div>
+      <div style="font-size:.72rem;color:var(--muted);padding:4px 2px 8px;line-height:1.5">One list for all IAT apps: add or rename drivers in the <b>Odoo app</b> (➕ Add → 🚚 Drivers, or WhatsApp <b>driver HABIB &gt; AHMAD</b>). It is kept in production.xlsm DAta!O4:O14, and this app, the hours app and Excel take it from there automatically. A rename also renames the driver on today's orders.</div>
       <div class="slist" id="drvSL"></div>
-      <div class="add-row">
-        <input type="text" id="addDI" placeholder="New driver..." onkeydown="if(event.key='Enter')addDriver()"/>
-        <button class="btn btn-teal btn-sm" onclick="addDriver()">Add</button>
-      </div>
     </div>
     </div>
     <div class="set-section" id="ss-pg">
@@ -1714,44 +1711,77 @@ function sortedProds(list){return[...list].sort((a,b)=>(freq[b]||0)-(freq[a]||0)
   updateUndoButtons();
 })();
 
-async function syncDriversFromProduction(){
+// ══ DRIVERS = ONE LIST (production.xlsm DAta!O4:O14, edited from the Odoo app) ══
+// Each row is one driver. A new name in the same row = he was renamed in the Odoo app,
+// so the name on the orders here changes too. Read on open, every 5 minutes and when the app comes back.
+const DRV_ADDR='O4:O14', DRV_ROW0=4;
+let _drvSyncBusy=false;
+function _drvRename(from,to){
+  if(!from||!to||from===to)return 0;
+  let n=0;
+  orders.forEach(o=>{if(o.driver===from){o.driver=to;n++;}});
+  tenderOrders.forEach(o=>{if(o.driver===from){o.driver=to;n++;}});
+  if(n){saveOrders();saveTenderOrders();}
+  const wa=LS.get('iat_waorder',null);
+  if(Array.isArray(wa)&&wa.some(e=>e&&e[0]===from)){
+    LS.set('iat_waorder',wa.map(e=>e&&e[0]===from?[to,e[1]]:e));
+    try{_waOrder=new Map(LS.get('iat_waorder',[]));}catch(e){}
+  }
+  return n;
+}
+async function syncDriversFromProduction(manual){
+  if(_drvSyncBusy)return;
+  try{if(sessionStorage.getItem('iat_archive'))return;}catch(e){}
   const btn=document.getElementById('syncDrvBtn');
-  btn.textContent='⏳...';btn.disabled=true;
+  if(manual&&btn){btn.textContent='⏳...';btn.disabled=true;}
+  _drvSyncBusy=true;
   try{
-    const token=await getODToken();
+    const token=manual?await getODToken():await getODTokenSilent();
     const fileRes=await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${PRODUCTION_PATH}`,{
       headers:{'Authorization':'Bearer '+token}
     });
     if(!fileRes.ok) throw new Error('production.xlsm not found');
-    const fileData=await fileRes.json();
-    const fileId=fileData.id;
-    // Get O4:O14 from Data sheet
+    const fileId=(await fileRes.json()).id;
     const rangeRes=await fetch(
-      `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/workbook/worksheets/Data/range(address='O4:O14')`,
+      `https://graph.microsoft.com/v1.0/me/drive/items/${fileId}/workbook/worksheets/DAta/range(address='${DRV_ADDR}')`,
       {headers:{'Authorization':'Bearer '+token}}
     );
-    if(!rangeRes.ok) throw new Error('Could not read Data sheet');
+    if(!rangeRes.ok) throw new Error('Could not read DAta!'+DRV_ADDR);
     const rangeData=await rangeRes.json();
-    const names=rangeData.values
-      .flat()
-      .map(v=>String(v||'').trim())
-      .filter(v=>v&&v!=='0'&&v!=='null');
-    if(!names.length) throw new Error('No drivers found in O4:O14');
-    drivers=[...new Set(names)];
-    LS.set('iat_d',drivers);
-    renderSettD();
-    toast(`✓ Synced ${drivers.length} drivers`,'ok');
+    const rows=(rangeData.values||[]).map((v,i)=>({row:DRV_ROW0+i,name:String((v&&v[0])??'').trim()}))
+      .map(x=>({row:x.row,name:(x.name==='0'||x.name==='null'||/^new driver/i.test(x.name))?'':x.name}));
+    const names=[...new Set(rows.map(x=>x.name).filter(Boolean))];
+    if(!names.length) throw new Error('No drivers found in DAta!'+DRV_ADDR);
+    // renames: same row, other name
+    const prev=LS.get('iat_drows',null);
+    let renamed=[];
+    if(Array.isArray(prev)){
+      rows.forEach(x=>{const p=prev.find(y=>y.row===x.row);
+        if(p&&p.name&&x.name&&p.name!==x.name&&!names.includes(p.name)){_drvRename(p.name,x.name);renamed.push(p.name+' → '+x.name);}});
+    }
+    try{localStorage.setItem('iat_drows',JSON.stringify(rows));}catch(e){}
+    const changed=JSON.stringify(names)!==JSON.stringify(drivers);
+    if(changed){drivers=names;LS.set('iat_d',drivers);}
+    if(changed||renamed.length){
+      try{renderSettD();}catch(e){}
+      try{const pg=(document.querySelector('.page.on')||{}).id;if(pg==='pg-drivers'){renderDriversPage();if(drvBoardView)renderDrvBoard();}else if(pg==='pg-orders')renderOrders();}catch(e){}
+    }
+    if(renamed.length) toast('🚗 Renamed: '+renamed.join(', '),'ok');
+    else if(manual) toast(`✓ ${drivers.length} drivers (from the Odoo app list)`,'ok');
   }catch(e){
-    toast('Error: '+e.message,'err');
+    if(manual)toast('Error: '+e.message,'err');else console.warn('drivers sync',e);
   }finally{
-    btn.textContent='↻ Sync';btn.disabled=false;
+    _drvSyncBusy=false;
+    if(manual&&btn){btn.textContent='↻ Sync';btn.disabled=false;}
   }
 }
+setTimeout(()=>syncDriversFromProduction(false),3000);
+setInterval(()=>syncDriversFromProduction(false),300000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncDriversFromProduction(false);});
 function sortList(type){
   if(type==='c'){customers.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));LS.set('iat_c',customers);renderSettC();}
   else if(type==='p'){products.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));LS.set('iat_p',products);renderSettP();}
   else if(type==='tp'){tenderProds.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));LS.set('iat_tp',tenderProds);renderSettTP();}
-  else if(type==='d'){drivers.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));LS.set('iat_d',drivers);renderSettD();}
   toast('✓ Sorted A→Z','ok');
 }
 function showSTab(t){
@@ -4094,17 +4124,9 @@ function assignDriver(date,cust,driver){
 // ── SETTINGS DRIVERS ──
 function renderSettD(){
   document.getElementById('dCnt').textContent=drivers.length;
-  document.getElementById('drvSL').innerHTML=drivers.map((d,i)=>`
-    <div class="si" id="dsi${i}">
-      <span class="si-n">${d}</span>
-      <div class="si-e"><input type="text" value="${esc2(d)}" onkeydown="if(event.key==='Enter')saveDrvE(${i})"/></div>
-      <div class="si-btns"><button class="ib" onclick="togDrvE(${i})">✏️</button><button class="ib del" onclick="delDrv(${i})">🗑</button></div>
-    </div>`).join('');
+  document.getElementById('drvSL').innerHTML=drivers.map(d=>`
+    <div class="si"><span class="si-n">🚗 ${esc2(d)}</span></div>`).join('');
 }
-function togDrvE(i){document.getElementById('dsi'+i).classList.toggle('editing');}
-function saveDrvE(i){const v=document.getElementById('dsi'+i).querySelector('input').value.trim();if(!v)return;drivers[i]=v;LS.set('iat_d',drivers);renderSettD();toast('✓','ok');}
-function delDrv(i){confDlg(`Delete "${drivers[i]}"?`,()=>{drivers.splice(i,1);LS.set('iat_d',drivers);renderSettD();toast('Deleted','ok');});}
-function addDriver(){const v=document.getElementById('addDI').value.trim();if(!v)return;if(drivers.includes(v)){toast('Exists','err');return;}drivers.push(v);drivers.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));LS.set('iat_d',drivers);renderSettD();document.getElementById('addDI').value='';toast('✓ Added','ok');}
 
 // ── QTY PAGE ──
 function renderQtyPage(){
