@@ -1,6 +1,59 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+/* ══ IAT Archive mode guard ═══════════════════════════════════════
+   Archive mode shows an old snapshot (from OneDrive IAT_archive/) in the same app, read-only.
+   It lives only in this tab (sessionStorage 'iat_archive'). While it is on:
+   - the app reads its data (orders, drivers, customers...) from the snapshot, not from this phone;
+   - nothing is written to this phone's saved data (writes go to memory and are thrown away);
+   - nothing is sent out: no OneDrive/Excel writes, no print signals, no Live (Firebase), no incoming orders.
+   Back to Live = remove the flag and reload the page, so everything is read fresh from the live data.
+   ═════════════════════════════════════════════════════════════════ */
+(function(){
+  let A=null;
+  try{ A=JSON.parse(sessionStorage.getItem('iat_archive')||'null'); }catch(e){ A=null; }
+  if(!A||!A.data){ window.IAT_ARCHIVE=null; return; }
+  const b=A.data;
+  window.IAT_ARCHIVE={name:A.name||'',saved:b.saved||'',savedTs:b.savedTs||0};
+
+  // ── storage: data keys come from the snapshot, every iat_ write stays in memory ──
+  const P=Storage.prototype, rg=P.getItem, rs=P.setItem, rr=P.removeItem, ls=window.localStorage;
+  const mem=new Map();
+  for(let i=0;i<ls.length;i++){ const k=ls.key(i); if(k&&k.indexOf('iat_')===0) mem.set(k,rg.call(ls,k)); }
+  ['iat_live','iat_dirty','iat_inc_on'].forEach(k=>mem.delete(k));      // Live, unsaved flag and auto-import are always off
+  const r=b.ranges||{};
+  const DATA={iat_orders:b.orders,iat_to:b.tenderOrders,iat_c:b.customers,iat_p:b.products,iat_d:b.drivers,
+    iat_tp:b.tenderProds,iat_freq:b.freq,iat_pg:b.priceGroups,iat_cg:b.custGroups,iat_inv:b.invoices,
+    iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
+  Object.keys(DATA).forEach(k=>{ const v=DATA[k]; if(v===undefined||v===null) mem.delete(k); else mem.set(k,JSON.stringify(v)); });
+  const own=(s,k)=>s===ls&&typeof k==='string'&&k.indexOf('iat_')===0;
+  P.getItem=function(k){ if(own(this,k)) return mem.has(k)?mem.get(k):null; return rg.call(this,k); };
+  P.setItem=function(k,v){ if(own(this,k)){ mem.set(k,String(v)); return; } return rs.call(this,k,v); };
+  P.removeItem=function(k){ if(own(this,k)){ mem.delete(k); return; } return rr.call(this,k); };
+
+  // ── network: only reading is allowed (and Microsoft sign-in) ──
+  const rawFetch=window.fetch.bind(window);
+  const blocked=()=>new Response(JSON.stringify({error:{code:'ArchiveMode',message:'Archive mode: read only'}}),{status:423,headers:{'Content-Type':'application/json'}});
+  window.fetch=function(input,init){
+    const url=typeof input==='string'?input:(input&&input.url)||String(input||'');
+    const m=((init&&init.method)||(input&&input.method)||'GET').toUpperCase();
+    let host=''; try{ host=new URL(url,location.href).host; }catch(e){}
+    const signIn=/(^|\.)login\.(microsoftonline|live)\.com$/.test(host);
+    if(!signIn&&m!=='GET'&&m!=='HEAD'){ console.warn('🗄 Archive mode blocked',m,url); return Promise.resolve(blocked()); }
+    if(/incoming_orders/i.test(url)) return Promise.resolve(blocked());   // never import new orders into an old day
+    return rawFetch(input,init);
+  };
+  const xo=XMLHttpRequest.prototype.open, xs=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m){ this.__arcM=String(m||'GET').toUpperCase(); return xo.apply(this,arguments); };
+  XMLHttpRequest.prototype.send=function(){ if(this.__arcM&&this.__arcM!=='GET'&&this.__arcM!=='HEAD'){ console.warn('🗄 Archive mode blocked XHR'); try{this.abort();}catch(e){} return; } return xs.apply(this,arguments); };
+  if(navigator.sendBeacon) navigator.sendBeacon=function(){ return false; };
+  const wo=window.open;
+  window.open=function(u){ if(/wa\.me|whatsapp/i.test(String(u||''))){ alertArc(); return null; } return wo.apply(window,arguments); };
+  function alertArc(){ try{ toast('🗄 Archive mode: read only - go back to Live first','err'); }catch(e){} }
+  window.__archiveBlocked=alertArc;
+})();
+</script>
 <script>window.XL_CFG={app:'orders',signal:'print_signal.json',testFile:'production/production.xlsm',bottom:96};
 /* ══ IAT Excel bridge ══════════════════════════════════════════════
    Two ways to write to the Excel files on OneDrive:
@@ -1035,6 +1088,25 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
         </div>
         <div style="background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.2);border-radius:8px;padding:10px;font-size:.7rem;color:var(--red)">
           ⚠ Load سيستبدل جميع البيانات الحالية
+        </div>
+      </div>
+    </div>
+    <div class="set-card">
+      <div class="sch"><span class="sch-t">🗄 Archive</span></div>
+      <div style="padding:14px;display:flex;flex-direction:column;gap:10px">
+        <div style="font-size:.72rem;color:var(--muted);line-height:1.6">
+          كل ما تكبس ☁ Save بتنحفظ نسخة كاملة بالتاريخ والساعة (الأوردرات، السائقين، الزباين، كل شي)
+          <br/>
+          <span style="color:var(--teal);font-family:var(--mono)">OneDrive / IAT_archive / 2026-12-07_14-30.json</span>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-teal" style="flex:1" onclick="ARC.snapshot()">📸 Save snapshot now</button>
+          <button class="btn btn-blue" style="flex:1" onclick="ARC.open()">🗄 Open archive</button>
+        </div>
+        <div id="arcStatus" style="font-size:.72rem;color:var(--muted);text-align:center;min-height:16px"></div>
+        <div style="background:rgba(124,58,237,.1);border:1px solid rgba(124,58,237,.3);border-radius:8px;padding:10px;font-size:.7rem;color:#a78bfa;line-height:1.6">
+          بوضع الأرشيف التطبيق بيعرض اليوم كيف كان، للقراءة بس: ما بينحفظ شي، ما بيطبع، وما بيأثر عاللايف.
+          كبسة ⚡ Back to Live بترجعك وبتحمّل البيانات من جديد من اللايف.
         </div>
       </div>
     </div>
@@ -8681,5 +8753,149 @@ const LIVE=(()=>{
 })();
 </script>
 
+<script>
+/* ══ IAT Archive: dated snapshots + archive mode UI ════════════════
+   Every ☁ Save (and 📸 Save snapshot now) also stores a full copy of the app data in
+   OneDrive  IAT_archive/YYYY-MM-DD_HH-MM.json  (phone's local time).
+   🗄 Open archive → pick a date/time → the app reloads showing that snapshot, read only.
+   ⚡ Back to Live → reloads the page and reads everything fresh from the live data.
+   The safety part (blocking writes) is the "Archive mode guard" at the top of <head>.
+   ═════════════════════════════════════════════════════════════════ */
+const ARC=(()=>{
+  const DIR='IAT_archive';
+  const G='https://graph.microsoft.com/v1.0/me/drive/root:/';
+  const p2=n=>String(n).padStart(2,'0');
+  const stamp=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}`;
+  const label=n=>{ const m=/^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})/.exec(n||''); return m?`${m[1]}  ${m[2]}:${m[3]}`:(n||''); };
+  const isArc=()=>!!window.IAT_ARCHIVE;
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  async function tok(interactive){
+    try{ return await getODTokenSilent(); }catch(e){ if(interactive) return await getODToken(); throw e; }
+  }
+
+  // ── save a dated snapshot ──
+  let last=0;
+  async function snapshot(interactive){
+    if(isArc()) return;
+    const st=document.getElementById('arcStatus');
+    try{
+      const backup=buildBackupObj();
+      if(!(backup.orders||[]).length&&!(backup.tenderOrders||[]).length){ if(interactive) toast('No orders to archive','err'); return; }
+      const t=await tok(interactive);
+      const name=stamp(new Date());
+      const res=await fetch(`${G}${DIR}/${name}.json:/content`,{method:'PUT',headers:{'Authorization':'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(backup)});
+      if(!res.ok) throw new Error('upload '+res.status);
+      last=Date.now();
+      if(st){ st.style.color='var(--teal)'; st.textContent='✓ Snapshot saved: '+label(name); }
+      if(interactive) toast('📸 Snapshot saved: '+label(name),'ok');
+    }catch(e){
+      console.warn('archive snapshot failed',e);
+      if(st){ st.style.color='var(--red)'; st.textContent='✗ Snapshot not saved: '+e.message; }
+      if(interactive) toast('Snapshot not saved: '+e.message,'err');
+    }
+  }
+
+  // ── pick a snapshot ──
+  async function list(){
+    const t=await tok(true);
+    let url=`${G}${DIR}:/children?$select=name,size,lastModifiedDateTime&$top=500`, out=[];
+    while(url){
+      const r=await fetch(url,{headers:{'Authorization':'Bearer '+t}});
+      if(r.status===404) return [];
+      if(!r.ok) throw new Error('list '+r.status);
+      const j=await r.json(); out=out.concat(j.value||[]); url=j['@odata.nextLink']||null;
+    }
+    return out.filter(f=>/\.json$/i.test(f.name)).map(f=>f.name.replace(/\.json$/i,'')).sort().reverse();
+  }
+  async function open(){
+    const ov=document.createElement('div');
+    ov.id='arcPicker';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:2000;display:flex;align-items:center;justify-content:center';
+    ov.innerHTML=`<div style="background:var(--s2);border:1px solid var(--b2);border-radius:14px;width:92%;max-width:380px;max-height:80vh;display:flex;flex-direction:column;overflow:hidden">
+      <div style="padding:12px 14px;border-bottom:1px solid var(--b1);display:flex;align-items:center;gap:8px">
+        <b style="flex:1">🗄 Archive</b><input type="date" id="arcDate" style="background:var(--s1);color:var(--txt);border:1px solid var(--b2);border-radius:8px;padding:4px 6px">
+        <span style="cursor:pointer;padding:4px 8px" id="arcClose">✕</span></div>
+      <div id="arcList" style="overflow:auto;padding:8px 10px;font-size:.85rem">⏳ Loading...</div></div>`;
+    document.body.appendChild(ov);
+    const close=()=>ov.remove();
+    ov.onclick=e=>{ if(e.target===ov) close(); };
+    ov.querySelector('#arcClose').onclick=close;
+    const box=ov.querySelector('#arcList'), dt=ov.querySelector('#arcDate');
+    let names=[];
+    const paint=()=>{
+      const f=dt.value, cur=(window.IAT_ARCHIVE||{}).name;
+      const show=names.filter(n=>!f||n.indexOf(f)===0);
+      if(!show.length){ box.innerHTML=`<div style="color:var(--muted);padding:10px">${names.length?'No snapshot on this date':'No snapshots yet. Each ☁ Save makes one.'}</div>`; return; }
+      let html='', day='';
+      show.forEach(n=>{
+        const d=n.slice(0,10);
+        if(d!==day){ day=d; html+=`<div style="color:var(--muted);font-size:.72rem;margin:10px 2px 4px">📅 ${esc(d)}</div>`; }
+        html+=`<div data-n="${esc(n)}" style="cursor:pointer;padding:9px 10px;margin:3px 0;border-radius:9px;background:var(--s1);border:1px solid ${n===cur?'var(--teal)':'var(--b1)'}">🕒 ${esc(label(n).slice(12))}${n===cur?'  · open now':''}</div>`;
+      });
+      box.innerHTML=html;
+      box.querySelectorAll('[data-n]').forEach(el=>el.onclick=()=>enter(el.getAttribute('data-n'),box));
+    };
+    dt.onchange=paint;
+    try{ names=await list(); paint(); }
+    catch(e){ box.innerHTML=`<div style="color:var(--red);padding:10px">✗ ${esc(e.message)}</div>`; }
+  }
+  async function enter(name,box){
+    try{
+      if(box) box.innerHTML='⏳ Opening '+esc(label(name))+'...';
+      const t=await tok(true);
+      const r=await fetch(`${G}${DIR}/${encodeURIComponent(name)}.json:/content`,{headers:{'Authorization':'Bearer '+t}});
+      if(!r.ok) throw new Error('open '+r.status);
+      const data=await r.json();
+      if(!data||!data.version||!Array.isArray(data.orders)) throw new Error('not a valid snapshot');
+      sessionStorage.setItem('iat_archive',JSON.stringify({name,data}));
+      location.reload();
+    }catch(e){
+      if(box) box.innerHTML=`<div style="color:var(--red);padding:10px">✗ ${esc(e.message)}</div>`;
+      toast('Archive: '+e.message,'err');
+    }
+  }
+  function backToLive(){
+    try{ sessionStorage.removeItem('iat_archive'); }catch(e){}
+    location.reload();
+  }
+
+  // ── archive mode: banner + switch off every save button ──
+  function setupArchive(){
+    const A=window.IAT_ARCHIVE;
+    const bar=document.createElement('div');
+    bar.id='arcBar';
+    bar.style.cssText='background:#7c3aed;color:#fff;display:flex;align-items:center;gap:8px;padding:7px 10px;font:600 .8rem/1.2 system-ui,sans-serif;flex-shrink:0;z-index:50';
+    bar.innerHTML=`<span style="flex:1">🗄 ARCHIVE · ${esc(label(A.name))} · للقراءة بس</span>
+      <button id="arcOther" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:6px 9px;font-weight:700">📅</button>
+      <button id="arcLive" style="background:#fff;color:#7c3aed;border:0;border-radius:8px;padding:6px 10px;font-weight:800">⚡ Back to Live</button>`;
+    document.body.insertBefore(bar,document.body.firstChild);
+    bar.querySelector('#arcOther').onclick=open;
+    bar.querySelector('#arcLive').onclick=backToLive;
+    const frame=document.createElement('div');
+    frame.style.cssText='position:fixed;inset:0;border:3px solid #7c3aed;pointer-events:none;z-index:3000';
+    document.body.appendChild(frame);
+    document.title='🗄 '+label(A.name)+' · '+document.title;
+    const no=()=>{ window.__archiveBlocked(); };
+    ['saveAppToOneDrive','loadAppFromOneDrive','autoSyncSave','autoSyncLoad','saveToOneDriveAuto','saveAllThenPrint','saveAll','saveOrdersToLoading'].forEach(f=>{ if(typeof window[f]==='function') window[f]=async function(){ no(); }; });
+    try{ LIVE.turnOn=no; LIVE.turnOff=no; LIVE.start=()=>{}; }catch(e){}
+    const ind=document.getElementById('onlineIndicator');
+    if(ind){ ind.textContent='🗄'; ind.title='Archive mode (read only)'; }
+    const st=document.getElementById('arcStatus');
+    if(st){ st.style.color='#a78bfa'; st.textContent='🗄 Open now: '+label(A.name); }
+  }
+
+  // ── live mode: every Save also keeps a dated snapshot ──
+  function hookSaves(){
+    ['saveAppToOneDrive','saveToOneDriveAuto'].forEach(f=>{
+      const orig=window[f]; if(typeof orig!=='function') return;
+      window[f]=async function(){ const r=await orig.apply(this,arguments); if(Date.now()-last>20000) snapshot(false); return r; };
+    });
+  }
+
+  function init(){ if(isArc()) setupArchive(); else hookSaves(); }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+  return {snapshot:()=>snapshot(true),open,backToLive,get on(){return isArc();}};
+})();
+</script>
 </body>
 </html>
