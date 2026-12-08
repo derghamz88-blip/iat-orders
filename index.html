@@ -7692,7 +7692,10 @@ function sendDriversWhatsAppFromPage(){
   // The MAIN device (company laptop: Settings → ☁ Cloud, or ?station=1) takes over whenever it is open.
   // Phones give the job back as soon as they go to the background, so a phone in a pocket never holds it.
   const ST_FILE='iat_station.json', ST_ALIVE=75000, ST_BEAT=20000;
-  try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1') LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false); } }catch(e){}
+  const MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  // ?station=1 is the laptop's link. On a phone it is ignored (a phone becomes main only from the Settings button)
+  try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1'&&!MOBILE) LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false);
+    if(q==='1'&&MOBILE) setTimeout(()=>{ try{ toast('This link is for the laptop - on a phone it is ignored','err'); }catch(e){} },3000); } }catch(e){}
   let isStation=!window.IAT_ARCHIVE&&!!LS.get('iat_station',false);      // the MAIN device (laptop)
   let stRemote=null, amLeader=false, stWasLeader=false, stErr='', stTag='', stTok='', stSeen=false;
   if(isStation){ on=true; LS.set('iat_inc_on',true); }
@@ -7711,7 +7714,7 @@ function sendDriversWhatsAppFromPage(){
   const leaderFresh=()=>!!(stRemote&&stRemote.station!==false&&Date.now()-stChangedAt<ST_ALIVE);
   const otherRuns=()=>leaderFresh()&&stRemote.device!==DEV;
   const leaderName=()=>(stRemote&&stRemote.name)||'another device';
-  const devName=()=>LS.get('iat_dev_name','')||(isStation?'🖥 Laptop':/iPhone|iPad/.test(navigator.userAgent)?'📱 iPhone':/Android/.test(navigator.userAgent)?'📱 Phone':'💻 Computer');
+  const devName=()=>LS.get('iat_dev_name','')||(/iPhone|iPad/.test(navigator.userAgent)?'📱 iPhone':MOBILE?'📱 Phone':isStation?'🖥 Laptop':'💻 Computer');
   const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 
   // ── status: a small 📥 icon in the top-left strip (above the green/orange online circle); tap = open the panel ──
@@ -7804,7 +7807,8 @@ function sendDriversWhatsAppFromPage(){
       cSt.style.display='block'; cSt.textContent='⭐ '+leaderName()+' seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago'+(stRemote.last?' · last print '+stRemote.last:'')+(stRemote.live===false?' · ⚠ Live is OFF there':'');
     }else if(on){
       cHold.style.display='none'; cWait.style.display='none';
-      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:'⏳ checking who runs the orders…'; cSt.style.color=stErr?'#f87171':'#fbbf24';
+      const noLive=!stErr&&(function(){ try{ return !(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return true; } })();
+      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:(noLive?'⚠ turn on ⚡ Live here to run the orders (Settings → ☁ Cloud)':'⏳ checking who runs the orders…'); cSt.style.color=(stErr||noLive)?'#f87171':'#fbbf24';
     }else if(stOff){
       cSt.style.display='block'; cSt.style.color='#f87171';
       cSt.textContent='⚠ NO device runs the orders'+(stRemote&&stRemote.ts?' since '+hm(stRemote.ts):'')+' - tap 📥 WA auto ON here';
@@ -8215,8 +8219,9 @@ function sendDriversWhatsAppFromPage(){
   function apPlan(){
     const s=apGet()||apBaseline();
     const mf=maxN(freshRows()), mt=maxN(tenderOrders);
-    if(mf<s.pf) s.pf=0;                        // list was cleared / numbering restarted
-    if(mt<s.pt){ s.pt=0; s.pids=[]; }
+    // list cleared -> start again from 0; last order(s) deleted -> "printed up to" follows the list down (never back to 0, that would print everything again)
+    if(mf<s.pf) s.pf=mf;
+    if(mt<s.pt){ s.pt=mt; if(!mt) s.pids=[]; }
     const pf=freshRows().filter(o=>nOf(o)>s.pf);
     const pt=tenderOrders.filter(o=>nOf(o)>s.pt||(o.waId&&!s.pids.includes(o.waId)));
     return {s,mf,mt,pf,pt,doF:pf.length>0,doT:pt.length>0,wa:pf.some(o=>o.waId)||pt.some(o=>o.waId),
@@ -8305,9 +8310,12 @@ function sendDriversWhatsAppFromPage(){
   }
 
   function apFollowStation(){                  // not the runner: keep "printed up to" + the print countdown in step with the runner
-    const s=apGet()||apBaseline(), r=stRemote||{};
-    s.pf=Math.min(Math.max(s.pf,+r.pf||0),maxN(freshRows()));
-    s.pt=Math.min(Math.max(s.pt,+r.pt||0),maxN(tenderOrders));
+    const s=apGet()||apBaseline(), r=stRemote;
+    if(!r){ s.deadline=0; apPut(s); return; }
+    // the runner's "printed up to" is the truth. Never cut it down to this device's own list: that list can be behind
+    // (Live still loading), and a cut-down number made the next runner print the same orders again.
+    if(isFinite(+r.pf)) s.pf=+r.pf;
+    if(isFinite(+r.pt)) s.pt=+r.pt;
     if(Array.isArray(r.pids)) s.pids=[...new Set([...(s.pids||[]),...r.pids])];
     s.deadline=(r.station!==false&&+r.deadline)||0; s.tries=0; s.next=0; apPut(s);
   }
@@ -8375,7 +8383,9 @@ function sendDriversWhatsAppFromPage(){
 
   // ── ⭐ who runs the orders: read / take over / renew iat_station.json (compare-and-swap on the eTag) ──
   let stBusy=false;
-  const eligible=()=>on&&tabOwner&&!window.IAT_ARCHIVE&&(isStation||document.visibilityState==='visible');
+  // only a device whose list is in step with the others (⚡ Live connected) may run the orders
+  const liveOK=()=>{ try{ return !!(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return false; } };
+  const eligible=()=>on&&tabOwner&&!window.IAT_ARCHIVE&&liveOK()&&(isStation||document.visibilityState==='visible');
   async function stRead(t){
     const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store'});
     if(m.status===404) return {r:null,tag:''};
@@ -8400,7 +8410,7 @@ function sendDriversWhatsAppFromPage(){
   }
   function stBody(){
     const a=apGet()||{}, p=apPlan(), armed=apOn&&p.wa&&a.deadline&&(p.doF||p.doT);
-    return {device:DEV,station:true,pref:isStation,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
+    return {device:DEV,station:true,pref:isStation,mobile:MOBILE,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
       imp:on,ap:apOn,apMin,pf:a.pf||0,pt:a.pt||0,pids:(a.pids||[]).slice(-300),deadline:armed?a.deadline:0,
       last:a.last||'',next:armed?hm(a.deadline)+' → '+apRange(p):''};
   }
@@ -8419,7 +8429,8 @@ function sendDriversWhatsAppFromPage(){
       const mine=!!(r&&r.device===DEV&&r.station!==false);
       if(!mine){ amLeader=false; apFollowStation(); }
       const fresh=leaderFresh();
-      const want=eligible()&&(mine||!fresh||(isStation&&!r.pref));
+      // main device takes over from a non-main one; between two main devices the computer wins over a phone
+      const want=eligible()&&(mine||!fresh||(isStation&&(!r.pref||(!MOBILE&&r.mobile))));
       if(want){
         if(!mine&&r){                            // taking over: same auto-print switch + wait time as before
           if(typeof r.ap==='boolean'){ apOn=isStation?true:r.ap; LS.set('iat_ap_on',apOn); }
@@ -8490,7 +8501,7 @@ function sendDriversWhatsAppFromPage(){
     if(!runsHere()){
       bar.style.background='rgba(77,124,254,.10)';
       bar.innerHTML=(otherRuns()?'<b style="color:#7da4ff">👁 '+esc(leaderName())+' runs the orders</b>'+(stRemote.next?'<span>🖨 next: '+esc(stRemote.next)+'</span>':'')+(stRemote.last?'<span style="color:#8fa0c0">last: '+esc(stRemote.last)+'</span>':'')
-        :'<b style="color:'+(on?'#fbbf24':'#f87171')+'">'+(on?'⏳ Checking who runs the orders…':'⚠ This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
+        :'<b style="color:'+(on?'#fbbf24':'#f87171')+'">'+(on?(liveOK()?'⏳ Checking who runs the orders…':'⚠ Turn on ⚡ Live here to run the orders'):'⚠ This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
         +'<span style="margin-left:auto;font-family:var(--mono);color:#7da4ff">'+clock()+'</span>';
       return;
     }
