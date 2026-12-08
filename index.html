@@ -7706,7 +7706,9 @@ function sendDriversWhatsAppFromPage(){
   window.addEventListener('pagehide',()=>{ const l=LS.get('iat_st_lease',null); if(l&&l.tab===TAB) LS.set('iat_st_lease',null); });
   const runsHere=()=>amLeader&&tabOwner;
   const stViewer=()=>!runsHere();                                      // not the runner -> never imports, never auto-prints
-  const leaderFresh=()=>!!(stRemote&&stRemote.station!==false&&Date.now()-(stRemote.ts||0)<ST_ALIVE);
+  // "fresh" is judged on THIS device's clock (when the file last changed), never by comparing clocks of two devices
+  let stLastTag='', stChangedAt=0;
+  const leaderFresh=()=>!!(stRemote&&stRemote.station!==false&&Date.now()-stChangedAt<ST_ALIVE);
   const otherRuns=()=>leaderFresh()&&stRemote.device!==DEV;
   const leaderName=()=>(stRemote&&stRemote.name)||'another device';
   const devName=()=>LS.get('iat_dev_name','')||(isStation?'🖥 Laptop':/iPhone|iPad/.test(navigator.userAgent)?'📱 iPhone':/Android/.test(navigator.userAgent)?'📱 Phone':'💻 Computer');
@@ -7799,10 +7801,10 @@ function sendDriversWhatsAppFromPage(){
     }else if(otherRuns()){
       cMain.textContent=(on?'📥 WA auto: ON (standby)':'📥 WA auto: OFF')+' · '+leaderName()+' runs the orders';
       cMain.style.color='#7da4ff'; cHold.style.display='none'; cWait.style.display='none';
-      cSt.style.display='block'; cSt.textContent='⭐ '+leaderName()+' seen '+Math.max(0,Math.round((Date.now()-(stRemote.ts||0))/1000))+' s ago'+(stRemote.last?' · last print '+stRemote.last:'')+(stRemote.live===false?' · ⚠ Live is OFF there':'');
+      cSt.style.display='block'; cSt.textContent='⭐ '+leaderName()+' seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago'+(stRemote.last?' · last print '+stRemote.last:'')+(stRemote.live===false?' · ⚠ Live is OFF there':'');
     }else if(on){
       cHold.style.display='none'; cWait.style.display='none';
-      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:'⏳ taking over the orders…'; cSt.style.color=stErr?'#f87171':'#fbbf24';
+      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:'⏳ checking who runs the orders…'; cSt.style.color=stErr?'#f87171':'#fbbf24';
     }else if(stOff){
       cSt.style.display='block'; cSt.style.color='#f87171';
       cSt.textContent='⚠ NO device runs the orders'+(stRemote&&stRemote.ts?' since '+hm(stRemote.ts):'')+' - tap 📥 WA auto ON here';
@@ -8378,7 +8380,11 @@ function sendDriversWhatsAppFromPage(){
     const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store'});
     if(m.status===404) return {r:null,tag:''};
     if(!m.ok) throw new Error('OneDrive '+m.status);
-    const tag=(await m.json()).eTag||'';
+    const meta=await m.json(), tag=meta.eTag||'';
+    if(tag!==stLastTag){                       // first look: OneDrive's own "last modified" time; afterwards: the moment we saw it change
+      const lm=Date.parse(meta.lastModifiedDateTime||'')||Date.now();
+      stChangedAt=stLastTag?Date.now():Math.min(Date.now(),lm); stLastTag=tag;
+    }
     return {r:await readJSON(ST_FILE,t),tag};
   }
   async function stWrite(t,body,tag){
@@ -8389,6 +8395,7 @@ function sendDriversWhatsAppFromPage(){
     if(w.status===412||w.status===409) return false;                 // someone else wrote first: they win
     if(!w.ok) throw new Error('OneDrive '+w.status);
     try{ stTag=(await w.json()).eTag||''; }catch(e){ stTag=''; }
+    stLastTag=stTag; stChangedAt=Date.now();
     return true;
   }
   function stBody(){
@@ -8457,7 +8464,7 @@ function sendDriversWhatsAppFromPage(){
     const b=document.getElementById('stationBtn'), st=document.getElementById('stationState');
     let who;
     if(runsHere()) who='⭐ <b style="color:var(--teal)">This device runs the orders now</b> (import + auto-print, '+apMin+' min after the first new order).';
-    else if(otherRuns()) who='⭐ <b style="color:var(--blue2)">'+esc(leaderName())+'</b> runs the orders (seen '+Math.max(0,Math.round((Date.now()-stRemote.ts)/1000))+' s ago). This device only views'+(on?' and takes over if it stops.':'.');
+    else if(otherRuns()) who='⭐ <b style="color:var(--blue2)">'+esc(leaderName())+'</b> runs the orders (seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago). This device only views'+(on?' and takes over if it stops.':'.');
     else who='<span style="color:var(--red)">⚠ No device runs the orders right now.</span> Turn 📥 WA auto ON on one device.';
     st.innerHTML=who+'<br>This device: <b>'+esc(devName())+'</b>'+(isStation?' · <b style="color:var(--teal)">MAIN device</b> (takes over whenever it is open)':'')+(stErr?'<br><span style="color:var(--red)">⚠ '+esc(stErr)+'</span>':'');
     b.textContent=isStation?'Stop being the main device':'🖥 Make THIS the main device (laptop)'; b.className=isStation?'btn btn-ghost':'btn btn-teal';
@@ -8483,7 +8490,7 @@ function sendDriversWhatsAppFromPage(){
     if(!runsHere()){
       bar.style.background='rgba(77,124,254,.10)';
       bar.innerHTML=(otherRuns()?'<b style="color:#7da4ff">👁 '+esc(leaderName())+' runs the orders</b>'+(stRemote.next?'<span>🖨 next: '+esc(stRemote.next)+'</span>':'')+(stRemote.last?'<span style="color:#8fa0c0">last: '+esc(stRemote.last)+'</span>':'')
-        :'<b style="color:#f87171">⚠ '+(on?'Taking over the orders…':'This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
+        :'<b style="color:'+(on?'#fbbf24':'#f87171')+'">'+(on?'⏳ Checking who runs the orders…':'⚠ This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
         +'<span style="margin-left:auto;font-family:var(--mono);color:#7da4ff">'+clock()+'</span>';
       return;
     }
