@@ -1092,6 +1092,8 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
           <button class="btn btn-teal" style="flex:1" id="liveOnBtn" onclick="LIVE.turnOn()">⚡ Turn on Live</button>
           <button class="btn btn-ghost" style="flex:1;display:none" id="liveOffBtn" onclick="LIVE.turnOff()">Turn off Live</button>
         </div>
+        <button class="btn btn-blue" id="livePairBtn" onclick="LIVEPAIR.ask()">📱 No password? Approve this device from a phone that has Live</button>
+        <div id="livePairBox" style="display:none;font-size:.78rem;line-height:1.6;background:rgba(77,124,254,.1);border:1px solid var(--b2);border-radius:8px;padding:10px"></div>
         <button class="btn btn-ghost btn-sm" id="liveResetBtn" onclick="LIVE.resetPw()" style="align-self:flex-start">🔑 Forgot the password? Send me a new-password email</button>
         <div style="background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.2);border-radius:8px;padding:10px;font-size:.7rem;color:var(--red)">
           ⚠ وقت Live شغّال: Load from OneDrive بيغيّر البيانات على كل الموبايلات
@@ -8889,6 +8891,7 @@ const LIVE=(()=>{
     if(b2) b2.style.display=on()?'':'none';
     if(f) f.style.display=(on()&&state!=='signin')?'none':'flex';
     const rb=document.getElementById('liveResetBtn'); if(rb) rb.style.display=(on()&&state!=='signin')?'none':'';
+    const pb=document.getElementById('livePairBtn'); if(pb) pb.style.display=(on()&&state!=='signin')?'none':'';
   }
 
   // ── apply a value that came from another phone ──
@@ -9061,7 +9064,87 @@ const LIVE=(()=>{
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&pending.size) flush(); });
 
   if(on()) start(); else setTimeout(()=>paint('off'),500);
-  return {turnOn,turnOff,resetPw,info,flush,get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
+  return {turnOn,turnOff,resetPw,info,flush,get user(){return user;},get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
+})();
+</script>
+
+<!-- ══ 📱 LIVE PAIRING: a new device joins Live by approval from a phone that is already in Live (no password) ══ -->
+<script>
+/* The new device (e.g. the laptop) writes iat_live_pair.json on OneDrive (both are signed in to the same OneDrive) with a
+   4-digit code and a one-time public key. A phone that is in Live sees the request and asks "Approve?". On OK it sends its
+   Live sign-in, ENCRYPTED with that one-time key (ECDH P-256 + AES-GCM), so the file on OneDrive never holds it readable.
+   The new device decrypts it, keeps it, clears the file and reloads signed in. Requests are valid for 5 minutes. */
+const LIVEPAIR=(()=>{
+  const FILE='iat_live_pair.json', URL_='https://graph.microsoft.com/v1.0/me/drive/root:/'+FILE+':/content', TTL=300000;
+  const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))), unb64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+  const EC={name:'ECDH',namedCurve:'P-256'};
+  async function tokOD(){ try{ return await getODTokenSilent(); }catch(e){ return null; } }
+  async function rd(t){ const r=await fetch(URL_,{headers:{Authorization:'Bearer '+t},cache:'no-store'}); if(r.status===404) return null; if(!r.ok) throw new Error('OneDrive '+r.status); const x=(await r.text()).trim(); return x?JSON.parse(x):null; }
+  async function wr(t,o){ const r=await fetch(URL_,{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(o)}); if(!r.ok) throw new Error('OneDrive '+r.status); }
+  const box=()=>document.getElementById('livePairBox');
+  const say=h=>{ const b=box(); if(b){ b.style.display='block'; b.innerHTML=h; } };
+
+  // ── on the NEW device ──
+  let waitT=null;
+  async function ask(){
+    const t=await tokOD(); if(!t){ toast('Sign in to ☁ OneDrive first (same account as the phones)','err'); return; }
+    const kp=await crypto.subtle.generateKey(EC,false,['deriveKey']);
+    const pub=await crypto.subtle.exportKey('jwk',kp.publicKey);
+    const id='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), code=String(Math.floor(1000+Math.random()*9000));
+    const name=(window.iatStation&&document.body.classList.contains('desk'))?'💻 Laptop / computer':'📱 Phone';
+    try{ await wr(t,{id,code,pub,name,ts:Date.now(),status:'waiting'}); }catch(e){ toast('Could not write to OneDrive: '+e.message,'err'); return; }
+    say('📱 On a phone that has ⚡ Live ON: open IAT Orders. A question pops up within a few seconds - check the code and tap OK.<br><b style="font-size:1.6rem;letter-spacing:.2em;color:var(--teal)">'+code+'</b><br><span style="color:var(--muted)">Waiting… (valid 5 min)</span>');
+    clearInterval(waitT); const start=Date.now();
+    waitT=setInterval(async()=>{
+      if(Date.now()-start>TTL){ clearInterval(waitT); say('⌛ Not approved in 5 minutes. Tap the button again.'); return; }
+      try{
+        const r=await rd(t); if(!r||r.id!==id) return;
+        if(r.status==='denied'){ clearInterval(waitT); say('✗ Refused on the phone.'); await wr(t,{id,status:'done',ts:Date.now()}); return; }
+        if(r.status!=='approved'||!r.ct) return;
+        clearInterval(waitT);
+        const k=await crypto.subtle.deriveKey({name:'ECDH',public:await crypto.subtle.importKey('jwk',r.epub,EC,false,[])},kp.privateKey,{name:'AES-GCM',length:256},false,['decrypt']);
+        const v=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(r.iv)},k,unb64(r.ct))));
+        await wr(t,{id,status:'done',ts:Date.now()});                   // nothing secret stays on OneDrive
+        await saveUser(v);
+        sessionStorage.setItem('iat_pair_on','1');
+        say('✅ Approved - signing in to Live…'); setTimeout(()=>location.reload(),600);
+      }catch(e){ console.warn('pair',e); }
+    },3000);
+  }
+  function saveUser(v){                         // put the sign-in where Firebase keeps it on this device
+    return new Promise((ok,bad)=>{
+      const rq=indexedDB.open('firebaseLocalStorageDb',1);
+      rq.onupgradeneeded=()=>{ const db=rq.result; if(!db.objectStoreNames.contains('firebaseLocalStorage')) db.createObjectStore('firebaseLocalStorage',{keyPath:'fbase_key'}); };
+      rq.onerror=()=>bad(rq.error);
+      rq.onsuccess=()=>{ const db=rq.result, tx=db.transaction('firebaseLocalStorage','readwrite');
+        tx.objectStore('firebaseLocalStorage').put({fbase_key:'firebase:authUser:'+v.apiKey+':'+v.appName,value:v});
+        tx.oncomplete=()=>{db.close();ok();}; tx.onerror=()=>bad(tx.error); };
+    });
+  }
+  // after the reload: Firebase picks the sign-in up; open the usual "Turn on Live" step
+  if(sessionStorage.getItem('iat_pair_on')){ sessionStorage.removeItem('iat_pair_on'); setTimeout(()=>{ try{ toast('⚡ Signed in - turning on Live','ok'); LIVE.turnOn(); }catch(e){} },2500); }
+
+  // ── on a phone that is IN Live: watch for requests ──
+  const seen=new Set();
+  async function watch(){
+    try{
+      if(!LIVE.on||!LIVE.user||document.visibilityState!=='visible'||window.IAT_ARCHIVE) return;
+      const t=await tokOD(); if(!t) return;
+      const r=await rd(t);
+      if(!r||r.status!=='waiting'||!r.pub||seen.has(r.id)||Date.now()-(r.ts||0)>TTL) return;
+      seen.add(r.id);
+      if(!confirm('⚡ '+(r.name||'A device')+' wants to join Live with your account.\n\nCode on that screen: '+r.code+'\n\nApprove it?\n(Only if it is YOUR device and the code matches.)')){ await wr(t,{id:r.id,status:'denied',ts:Date.now()}); return; }
+      const v=LIVE.user.toJSON();
+      const ek=await crypto.subtle.generateKey(EC,true,['deriveKey']);
+      const k=await crypto.subtle.deriveKey({name:'ECDH',public:await crypto.subtle.importKey('jwk',r.pub,EC,false,[])},ek.privateKey,{name:'AES-GCM',length:256},false,['encrypt']);
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(v)));
+      await wr(t,{id:r.id,status:'approved',epub:await crypto.subtle.exportKey('jwk',ek.publicKey),iv:b64(iv),ct:b64(ct),ts:Date.now()});
+      toast('✅ Approved - the other device joins Live now','ok');
+    }catch(e){ console.warn('pair watch',e); }
+  }
+  setInterval(watch,5000);
+  return {ask,watch};
 })();
 </script>
 
