@@ -7807,7 +7807,8 @@ function sendDriversWhatsAppFromPage(){
       cSt.style.display='block'; cSt.textContent='⭐ '+leaderName()+' seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago'+(stRemote.last?' · last print '+stRemote.last:'')+(stRemote.live===false?' · ⚠ Live is OFF there':'');
     }else if(on){
       cHold.style.display='none'; cWait.style.display='none';
-      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:'⏳ checking who runs the orders…'; cSt.style.color=stErr?'#f87171':'#fbbf24';
+      const noLive=!stErr&&(function(){ try{ return !(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return true; } })();
+      cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:(noLive?'⚠ turn on ⚡ Live here to run the orders (Settings → ☁ Cloud)':'⏳ checking who runs the orders…'); cSt.style.color=(stErr||noLive)?'#f87171':'#fbbf24';
     }else if(stOff){
       cSt.style.display='block'; cSt.style.color='#f87171';
       cSt.textContent='⚠ NO device runs the orders'+(stRemote&&stRemote.ts?' since '+hm(stRemote.ts):'')+' - tap 📥 WA auto ON here';
@@ -8218,8 +8219,9 @@ function sendDriversWhatsAppFromPage(){
   function apPlan(){
     const s=apGet()||apBaseline();
     const mf=maxN(freshRows()), mt=maxN(tenderOrders);
-    if(mf<s.pf) s.pf=0;                        // list was cleared / numbering restarted
-    if(mt<s.pt){ s.pt=0; s.pids=[]; }
+    // list cleared -> start again from 0; last order(s) deleted -> "printed up to" follows the list down (never back to 0, that would print everything again)
+    if(mf<s.pf) s.pf=mf;
+    if(mt<s.pt){ s.pt=mt; if(!mt) s.pids=[]; }
     const pf=freshRows().filter(o=>nOf(o)>s.pf);
     const pt=tenderOrders.filter(o=>nOf(o)>s.pt||(o.waId&&!s.pids.includes(o.waId)));
     return {s,mf,mt,pf,pt,doF:pf.length>0,doT:pt.length>0,wa:pf.some(o=>o.waId)||pt.some(o=>o.waId),
@@ -8308,9 +8310,12 @@ function sendDriversWhatsAppFromPage(){
   }
 
   function apFollowStation(){                  // not the runner: keep "printed up to" + the print countdown in step with the runner
-    const s=apGet()||apBaseline(), r=stRemote||{};
-    s.pf=Math.min(Math.max(s.pf,+r.pf||0),maxN(freshRows()));
-    s.pt=Math.min(Math.max(s.pt,+r.pt||0),maxN(tenderOrders));
+    const s=apGet()||apBaseline(), r=stRemote;
+    if(!r){ s.deadline=0; apPut(s); return; }
+    // the runner's "printed up to" is the truth. Never cut it down to this device's own list: that list can be behind
+    // (Live still loading), and a cut-down number made the next runner print the same orders again.
+    if(isFinite(+r.pf)) s.pf=+r.pf;
+    if(isFinite(+r.pt)) s.pt=+r.pt;
     if(Array.isArray(r.pids)) s.pids=[...new Set([...(s.pids||[]),...r.pids])];
     s.deadline=(r.station!==false&&+r.deadline)||0; s.tries=0; s.next=0; apPut(s);
   }
@@ -8378,7 +8383,9 @@ function sendDriversWhatsAppFromPage(){
 
   // ── ⭐ who runs the orders: read / take over / renew iat_station.json (compare-and-swap on the eTag) ──
   let stBusy=false;
-  const eligible=()=>on&&tabOwner&&!window.IAT_ARCHIVE&&(isStation||document.visibilityState==='visible');
+  // only a device whose list is in step with the others (⚡ Live connected) may run the orders
+  const liveOK=()=>{ try{ return !!(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return false; } };
+  const eligible=()=>on&&tabOwner&&!window.IAT_ARCHIVE&&liveOK()&&(isStation||document.visibilityState==='visible');
   async function stRead(t){
     const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store'});
     if(m.status===404) return {r:null,tag:''};
@@ -8494,7 +8501,7 @@ function sendDriversWhatsAppFromPage(){
     if(!runsHere()){
       bar.style.background='rgba(77,124,254,.10)';
       bar.innerHTML=(otherRuns()?'<b style="color:#7da4ff">👁 '+esc(leaderName())+' runs the orders</b>'+(stRemote.next?'<span>🖨 next: '+esc(stRemote.next)+'</span>':'')+(stRemote.last?'<span style="color:#8fa0c0">last: '+esc(stRemote.last)+'</span>':'')
-        :'<b style="color:'+(on?'#fbbf24':'#f87171')+'">'+(on?'⏳ Checking who runs the orders…':'⚠ This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
+        :'<b style="color:'+(on?'#fbbf24':'#f87171')+'">'+(on?(liveOK()?'⏳ Checking who runs the orders…':'⚠ Turn on ⚡ Live here to run the orders'):'⚠ This device does not run the orders: 📥 WA auto is OFF')+'</b>'+(stErr?'<span style="color:#f87171">'+esc(stErr)+'</span>':''))
         +'<span style="margin-left:auto;font-family:var(--mono);color:#7da4ff">'+clock()+'</span>';
       return;
     }
