@@ -7692,7 +7692,10 @@ function sendDriversWhatsAppFromPage(){
   // The MAIN device (company laptop: Settings → ☁ Cloud, or ?station=1) takes over whenever it is open.
   // Phones give the job back as soon as they go to the background, so a phone in a pocket never holds it.
   const ST_FILE='iat_station.json', ST_ALIVE=75000, ST_BEAT=20000;
-  try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1') LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false); } }catch(e){}
+  const MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  // ?station=1 is the laptop's link. On a phone it is ignored (a phone becomes main only from the Settings button)
+  try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1'&&!MOBILE) LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false);
+    if(q==='1'&&MOBILE) setTimeout(()=>{ try{ toast('This link is for the laptop - on a phone it is ignored','err'); }catch(e){} },3000); } }catch(e){}
   let isStation=!window.IAT_ARCHIVE&&!!LS.get('iat_station',false);      // the MAIN device (laptop)
   let stRemote=null, amLeader=false, stWasLeader=false, stErr='', stTag='', stTok='', stSeen=false;
   if(isStation){ on=true; LS.set('iat_inc_on',true); }
@@ -7711,7 +7714,7 @@ function sendDriversWhatsAppFromPage(){
   const leaderFresh=()=>!!(stRemote&&stRemote.station!==false&&Date.now()-stChangedAt<ST_ALIVE);
   const otherRuns=()=>leaderFresh()&&stRemote.device!==DEV;
   const leaderName=()=>(stRemote&&stRemote.name)||'another device';
-  const devName=()=>LS.get('iat_dev_name','')||(isStation?'🖥 Laptop':/iPhone|iPad/.test(navigator.userAgent)?'📱 iPhone':/Android/.test(navigator.userAgent)?'📱 Phone':'💻 Computer');
+  const devName=()=>LS.get('iat_dev_name','')||(/iPhone|iPad/.test(navigator.userAgent)?'📱 iPhone':MOBILE?'📱 Phone':isStation?'🖥 Laptop':'💻 Computer');
   const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 
   // ── status: a small 📥 icon in the top-left strip (above the green/orange online circle); tap = open the panel ──
@@ -8400,7 +8403,7 @@ function sendDriversWhatsAppFromPage(){
   }
   function stBody(){
     const a=apGet()||{}, p=apPlan(), armed=apOn&&p.wa&&a.deadline&&(p.doF||p.doT);
-    return {device:DEV,station:true,pref:isStation,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
+    return {device:DEV,station:true,pref:isStation,mobile:MOBILE,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
       imp:on,ap:apOn,apMin,pf:a.pf||0,pt:a.pt||0,pids:(a.pids||[]).slice(-300),deadline:armed?a.deadline:0,
       last:a.last||'',next:armed?hm(a.deadline)+' → '+apRange(p):''};
   }
@@ -8419,7 +8422,8 @@ function sendDriversWhatsAppFromPage(){
       const mine=!!(r&&r.device===DEV&&r.station!==false);
       if(!mine){ amLeader=false; apFollowStation(); }
       const fresh=leaderFresh();
-      const want=eligible()&&(mine||!fresh||(isStation&&!r.pref));
+      // main device takes over from a non-main one; between two main devices the computer wins over a phone
+      const want=eligible()&&(mine||!fresh||(isStation&&(!r.pref||(!MOBILE&&r.mobile))));
       if(want){
         if(!mine&&r){                            // taking over: same auto-print switch + wait time as before
           if(typeof r.ap==='boolean'){ apOn=isStation?true:r.ap; LS.set('iat_ap_on',apOn); }
