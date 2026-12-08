@@ -8875,7 +8875,7 @@ document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} })
 const LIVE=(()=>{
   const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
   const V='10.12.0', COL='iat';
-  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to'];
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date'];
   const KSET=new Set(KEYS);
   const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
   let fb=null, db=null, auth=null, unsub=null, user=null;
@@ -8929,6 +8929,7 @@ const LIVE=(()=>{
       case 'iat_cg': custGroups=val||{}; break;
       case 'iat_inv': invoices=val||[]; break;
       case 'iat_dispatch': _dispatched=val||{}; break;
+      case 'iat_date': { const el=document.getElementById('orderDate'); if(el&&val&&el.value!==val){ el.value=val; try{ toast('📅 Date changed on another device: '+String(val).split('-').reverse().join('/'),'ok'); }catch{} } break; }   // the header date is the same on all devices
     }
   }
   const call=(f,...a)=>{try{if(typeof window[f]==='function')window[f](...a);}catch(e){console.warn('live refresh',f,e);}};
