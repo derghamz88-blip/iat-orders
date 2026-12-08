@@ -1094,6 +1094,7 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
         </div>
         <button class="btn btn-blue" id="livePairBtn" onclick="LIVEPAIR.ask()">📱 No password? Approve this device from a phone that has Live</button>
         <div id="livePairBox" style="display:none;font-size:.78rem;line-height:1.6;background:rgba(77,124,254,.1);border:1px solid var(--b2);border-radius:8px;padding:10px"></div>
+        <button class="btn btn-blue btn-sm" id="liveApproveBtn" onclick="LIVEPAIR.approve()" style="display:none">📱 Approve a device that is waiting (code on its screen)</button>
         <button class="btn btn-ghost btn-sm" id="liveResetBtn" onclick="LIVE.resetPw()" style="align-self:flex-start">🔑 Forgot the password? Send me a new-password email</button>
         <div style="background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.2);border-radius:8px;padding:10px;font-size:.7rem;color:var(--red)">
           ⚠ وقت Live شغّال: Load from OneDrive بيغيّر البيانات على كل الموبايلات
@@ -8892,6 +8893,7 @@ const LIVE=(()=>{
     if(f) f.style.display=(on()&&state!=='signin')?'none':'flex';
     const rb=document.getElementById('liveResetBtn'); if(rb) rb.style.display=(on()&&state!=='signin')?'none':'';
     const pb=document.getElementById('livePairBtn'); if(pb) pb.style.display=(on()&&state!=='signin')?'none':'';
+    const ab=document.getElementById('liveApproveBtn'); if(ab) ab.style.display=(on()&&user)?'':'none';
   }
 
   // ── apply a value that came from another phone ──
@@ -9126,12 +9128,18 @@ const LIVEPAIR=(()=>{
 
   // ── on a phone that is IN Live: watch for requests ──
   const seen=new Set();
-  async function watch(){
+  async function watch(manual){
+    const why=m=>{ if(manual) toast(m,'err'); };
     try{
-      if(!LIVE.on||!LIVE.user||document.visibilityState!=='visible'||window.IAT_ARCHIVE) return;
-      const t=await tokOD(); if(!t) return;
+      if(window.IAT_ARCHIVE) return why('Not in archive mode');
+      if(!LIVE.on) return why('Live is OFF on this phone - this phone cannot approve');
+      if(!LIVE.user) return why('Live is not signed in on this phone yet - wait a few seconds and try again');
+      if(!manual&&document.visibilityState!=='visible') return;
+      const t=await tokOD(); if(!t) return why('This phone is not signed in to ☁ OneDrive - sign in first');
       const r=await rd(t);
-      if(!r||r.status!=='waiting'||!r.pub||seen.has(r.id)||Date.now()-(r.ts||0)>TTL) return;
+      if(!r||r.status!=='waiting'||!r.pub) return why('No device is waiting. On the other device tap "📱 Approve this device…" first');
+      if(Date.now()-(r.ts||0)>TTL) return why('The code is older than 5 minutes - tap the button on the other device again');
+      if(seen.has(r.id)&&!manual) return;
       seen.add(r.id);
       if(!confirm('⚡ '+(r.name||'A device')+' wants to join Live with your account.\n\nCode on that screen: '+r.code+'\n\nApprove it?\n(Only if it is YOUR device and the code matches.)')){ await wr(t,{id:r.id,status:'denied',ts:Date.now()}); return; }
       const v=LIVE.user.toJSON();
@@ -9144,7 +9152,7 @@ const LIVEPAIR=(()=>{
     }catch(e){ console.warn('pair watch',e); }
   }
   setInterval(watch,5000);
-  return {ask,watch};
+  return {ask,watch,approve:()=>watch(true)};
 })();
 </script>
 
