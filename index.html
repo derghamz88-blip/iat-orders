@@ -8980,11 +8980,25 @@ async function trPushDay(d){
   catch(e){ _trDaySt[d]='⚠ Report not saved to OneDrive yet ('+(e.message||e)+') - it is kept on this device'; }
   const st=document.getElementById('trDaySt'); if(st&&trDay()===d) st.textContent=_trDaySt[d];
 }
+async function trFromBackupFile(d,t){              // the 📂 Backup file of that date (OneDrive root production_YYYY-MM-DD.xlsm) -> this report's orders
+  const name='production_'+d+'.xlsm';
+  _trDaySt[d]='⏳ Reading '+name+'...'; const st=document.getElementById('trDaySt'); if(st&&trDay()===d) st.textContent=_trDaySt[d];
+  const m=await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/${name}?$select=id,name,lastModifiedDateTime`,{headers:{Authorization:'Bearer '+t}});
+  if(m.status===404){ _trDaySt[d]='No saved orders and no '+name+' on OneDrive for this date. Choose a file or the archive.'; return false; }
+  if(!m.ok) throw new Error('OneDrive '+m.status+' for '+name);
+  const f=await m.json();
+  const rows=await trReadTenderSheet(f.id,t,f.name);
+  LS.set('iat_tr_file_'+d,{id:f.id,name:f.name,mod:f.lastModifiedDateTime});
+  const o={src:'excel',file:f.name,read:Date.now(),rows}; LS.set('iat_tr_orders_'+d,o); if(_trOrdDay===d) _trOrdDay='';
+  _trDaySt[d]='📊 '+rows.length+' tender order lines read from '+f.name;
+  return true;
+}
 function trPrevDay(d,k){ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()-k); return x.toISOString().slice(0,10); }
 let _trLoadSeq=0;
 async function trLoadDay(d){
   const seq=++_trLoadSeq; let t;
-  try{ t=await TDAY.tok(false); }catch(e){ return; }                       // not signed in to OneDrive: works on this device only
+  try{ t=await TDAY.tok(false); }catch(e){                               // OneDrive needs a sign-in tap: say so instead of showing nothing
+    _trDaySt[d]='☁ Tap 📅 This day\'s saved orders to sign in to OneDrive and load '+d; if(seq===_trLoadSeq&&trDay()===d) trRender(); return; }
   try{
     const rep=await TDAY.getJ(d+'_report',t);
     if(rep&&trNum(rep.ts)>LS.get(trTsKey(d),0)){                             // newer on OneDrive (typed on another device)
@@ -8996,10 +9010,8 @@ async function trLoadDay(d){
     if(!LS.get('iat_tr_file_'+d,null)&&(!cur||cur.src==='day')){             // no own choice for this date -> the day's saved orders
       const day=await TDAY.getJ(d,t);
       if(day&&Array.isArray(day.rows)){ const o={src:'day',file:d,read:day.savedTs||Date.now(),rows:day.rows}; LS.set('iat_tr_orders_'+d,o); if(_trOrdDay===d) _trOrdDay=''; }
-      else if(!cur){                                                        // days from before: the 📂 Backup file of that date (OneDrive production_YYYY-MM-DD.xlsm), if there is one
-        const m=await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/production_${d}.xlsm?$select=id,name,lastModifiedDateTime`,{headers:{Authorization:'Bearer '+t}});
-        if(m.ok){ const f=await m.json(); LS.set('iat_tr_file_'+d,{id:f.id,name:f.name,mod:f.lastModifiedDateTime});
-          if(trDay()===d){ try{ trSaveOrd(await trFetchExcel(true)); _trDaySt[d]='📊 Orders of '+d+' read from the backup '+f.name; }catch(e){} } }
+      else if(!cur||!(cur.rows||[]).length){                                // days from before: the 📂 Backup file of that date, if there is one
+        try{ await trFromBackupFile(d,t); }catch(e){ _trDaySt[d]='⚠ Could not read production_'+d+'.xlsm: '+(e.message||e); }
       }
     }
     const i=Object.assign({open:''},LS.get('iat_tr_in_'+d,{})||{});
@@ -9014,10 +9026,12 @@ async function trUseDay(){
   const d=trDay();
   LS.set('iat_tr_file_'+d,null);
   try{ const t=await TDAY.tok(true), day=await TDAY.getJ(d,t);
-    if(!day||!Array.isArray(day.rows)){ toast('No tender orders saved for '+d,'err'); return; }
+    if(!day||!Array.isArray(day.rows)){
+      trNewRows(); const ok=await trFromBackupFile(d,t); _trOrdDay=''; trOrdSync(); trTouch(); trRender();
+      toast(ok?_trDaySt[d]:'No tender orders saved for '+d,ok?'ok':'err'); return; }
     trNewRows(); trSaveOrd({src:'day',file:d,read:day.savedTs||Date.now(),rows:day.rows}); trTouch();
     toast('📅 '+day.rows.length+' tender order lines of '+d,'ok'); trRender();
-  }catch(e){ toast('⚠ '+(e.message||e),'err'); }
+  }catch(e){ _trDaySt[d]='⚠ '+(e.message||e); trRender(); toast('⚠ '+(e.message||e),'err'); }
 }
 function trKeepNow(){
   const d=trDay(), rows=trAppRows();
