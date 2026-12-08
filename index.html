@@ -3013,6 +3013,7 @@ async function backupProductionFile(){
     if(copyRes.status===202||copyRes.ok){
       toast(`✓ Backup: ${newName}`,'ok');
       closeBackupDialog();
+      try{ if(typeof TDAY!=='undefined') TDAY.fromBackup(date,fileId,token); }catch(e){}
     } else {
       const err=await copyRes.json().catch(()=>({error:{message:copyRes.statusText}}));
       throw new Error(err?.error?.message||copyRes.statusText);
@@ -8553,20 +8554,49 @@ const trIn=()=>Object.assign({n:'',open:'',ret:'',close:'',trim:'',waste:''},LS.
 const trMan=()=>{const m=LS.get(trManKey(),[]);return Array.isArray(m)?m:[];};
 const trRmKey=()=>'iat_tr_rm_'+trDay(), trRm=()=>{const m=LS.get(trRmKey(),[]);return Array.isArray(m)?m:[];};   // orders taken out of this report (by "num|customer")
 const trOK=r=>(r.num===''||r.num==null?'':r.num)+'|'+r.customer;
+const trQKey=()=>'iat_tr_qty_'+trDay(), trQ=()=>{const m=LS.get(trQKey(),{});return m&&typeof m==='object'&&!Array.isArray(m)?m:{};};   // changed quantities: line key -> new qty
+function trRowsEff(){                               // the order lines of this report: taken-out orders left out, changed quantities applied
+  trOrdSync();
+  const rm=trRm(), q=trQ(), cnt={};
+  return ((_trOrd&&_trOrd.rows)||[]).map(r=>{ const b=trOK(r)+'|'+r.product, n=cnt[b]=(cnt[b]||0)+1, lk=b+'|'+n, ed=Object.prototype.hasOwnProperty.call(q,lk);
+    return Object.assign({},r,{lk,q0:trNum(r.qty),qty:ed?trNum(q[lk]):trNum(r.qty),edited:ed}); }).filter(r=>!rm.includes(trOK(r)));
+}
 function trKg(product,qty){                         // "KG" -> qty is kg ; "Zaki 400gr" -> qty trays x 0.4
   const q=trNum(qty), m=/(\d{3,4})\s*(?:gr|g|gm)?\b/i.exec(String(product||''));
   if(!m||/^\s*kg\s*$/i.test(String(product||''))) return q;
   return q*parseInt(m[1])/1000;
 }
-function trAppOrders(){ return {src:'app',read:Date.now(),rows:(tenderOrders||[]).filter(o=>o&&o.product&&trNum(o.qty)>0).map(o=>({num:o.num||'',customer:o.customer||'',product:o.product,qty:trNum(o.qty)}))}; }
+function trAppRows(){                              // tender lines in the app: the tender list + tender lines already added to Orders
+  const a=(tenderOrders||[]).filter(o=>o&&o.product&&trNum(o.qty)>0).map(o=>({num:o.num||'',customer:o.customer||'',product:o.product,qty:trNum(o.qty)}));
+  const b=(typeof orders!=='undefined'?orders:[]).filter(o=>o&&o.isTender&&o.product&&trNum(o.qty)>0).map(o=>({num:o.tNum||'',customer:String(o.customer||'').replace(/\s+tender$/i,''),product:o.product,qty:trNum(o.qty)}));
+  return a.concat(b);
+}
+function trAppOrders(){ return {src:'app',read:Date.now(),rows:trAppRows()}; }
 async function trFetchExcel(silent){
   const f=trFile(); if(!f||!f.id) throw new Error('no-file');
-  const token=silent?await getODTokenSilent():await getODToken(), H={Authorization:'Bearer '+token};
-  const rr=await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${f.id}/workbook/worksheets/${encodeURIComponent(trSheetName())}/range(address='AJ5:AQ600')`,{headers:H});
-  if(!rr.ok) throw new Error('could not read sheet "'+trSheetName()+'" in '+f.name);
+  const token=silent?await getODTokenSilent():await getODToken();
+  return {src:'excel',file:f.name,read:Date.now(),rows:await trReadTenderSheet(f.id,token,f.name)};
+}
+// Read the "tender order" sheet of an Excel file on OneDrive. The file itself is downloaded and read here (SheetJS),
+// so it is THAT file's data in every mode (the 🖥 Laptop Excel mode only knows production.xlsm) and no Excel API is needed.
+async function trReadTenderSheet(id,token,name){
+  const sh=trSheetName();
+  if(typeof XLSX!=='undefined'){
+    const r=await (window.__rawFetch||fetch)(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/content`,{headers:{Authorization:'Bearer '+token}});
+    if(!r.ok) throw new Error('could not download '+(name||'the file')+' ('+r.status+')');
+    const wb=XLSX.read(await r.arrayBuffer(),{type:'array',bookSheets:false,cellFormula:false,cellStyles:false});
+    const wsName=wb.SheetNames.find(n=>n.trim().toLowerCase()===sh.trim().toLowerCase());
+    if(!wsName) throw new Error('no sheet "'+sh+'" in '+(name||'the file'));
+    return trParseVals(XLSX.utils.sheet_to_json(wb.Sheets[wsName],{header:1,range:'AJ5:AQ600',defval:'',raw:true,blankrows:true}));
+  }
+  const rr=await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${id}/workbook/worksheets/${encodeURIComponent(sh)}/range(address='AJ5:AQ600')`,{headers:{Authorization:'Bearer '+token}});
+  if(!rr.ok) throw new Error('could not read sheet "'+sh+'" in '+(name||'the file'));
+  return trParseVals((await rr.json()).values);
+}
+function trParseVals(values){                         // "tender order" sheet AJ:AQ -> order lines
   const rows=[];
-  ((await rr.json()).values||[]).forEach(v=>{ const prod=String(v[4]==null?'':v[4]).trim(), q=trNum(v[5]); if(prod&&q>0) rows.push({num:v[0]===''?'':v[0],customer:String(v[2]||v[3]||'').trim(),product:prod,qty:q}); });
-  return {src:'excel',file:f.name,read:Date.now(),rows};
+  (values||[]).forEach(v=>{ const prod=String(v[4]==null?'':v[4]).trim(), q=trNum(v[5]); if(prod&&q>0) rows.push({num:v[0]===''?'':v[0],customer:String(v[2]||v[3]||'').trim(),product:prod,qty:q}); });
+  return rows;
 }
 async function trRead(){
   if(!trFile()){ trPick(); return; }
@@ -8575,8 +8605,9 @@ async function trRead(){
   catch(e){ toast('⚠ '+(e.message||e),'err'); }
   finally{ if(btn){btn.disabled=false;btn.textContent='🔄 Orders';} trRender(); }
 }
-async function trAuto(){                            // opening the page: if a file is chosen for this date, re-read it silently
+async function trAuto(){                            // opening the page: the day's saved orders + what was typed (any device); a chosen Excel file is re-read
   trOrdSync(); trRender();
+  await trLoadDay(trDay());
   if(!trFile()) return;
   try{ trSaveOrd(await trFetchExcel(true)); trRender(); }catch(e){}
 }
@@ -8610,8 +8641,8 @@ async function trList(path){
 async function trChoose(id,name,mod){
   LS.set('iat_tr_file_'+trDay(),{id,name:String(name).replace(/&#39;/g,"'"),mod});
   const ov=document.getElementById('trPickOv'); if(ov) ov.remove();
-  _trOrd=null; _trOrdDay=trDay(); LS.set('iat_tr_orders_'+_trOrdDay,null); LS.set(trRmKey(),[]);
-  await trRead();
+  _trOrd=null; _trOrdDay=trDay(); LS.set('iat_tr_orders_'+_trOrdDay,null); trNewRows();
+  await trRead(); trTouch();
 }
 // ── take the tender orders from a dated snapshot in the archive (OneDrive IAT_archive/) ──
 // The orders are copied into this report date only. The snapshot itself and the live orders are never changed.
@@ -8620,30 +8651,40 @@ function trFromArchive(){
   ARC.open(async name=>{
     const data=await ARC.read(name);
     const rows=(data.tenderOrders||[]).filter(o=>o&&o.product&&trNum(o.qty)>0).map(o=>({num:o.num||'',customer:o.customer||'',product:o.product,qty:trNum(o.qty)}));
-    LS.set('iat_tr_file_'+trDay(),null); LS.set(trRmKey(),[]);
-    trSaveOrd({src:'archive',file:ARC.label(name),read:Date.now(),rows});
+    LS.set('iat_tr_file_'+trDay(),null); trNewRows();
+    trSaveOrd({src:'archive',file:ARC.label(name),read:Date.now(),rows}); trTouch();
     toast('🗄 '+rows.length+' tender order lines from '+ARC.label(name),'ok'); trRender();
   });
 }
 const trEnc=k=>encodeURIComponent(k).replace(/'/g,'%27');
-function trRmOrd(k){ k=decodeURIComponent(k); const m=trRm(), i=m.indexOf(k); if(i<0) m.push(k); else m.splice(i,1); LS.set(trRmKey(),m); trRender(); }
-function trUseApp(){ const ov=document.getElementById('trPickOv'); if(ov) ov.remove(); LS.set('iat_tr_file_'+trDay(),null); LS.set(trRmKey(),[]); trSaveOrd(trAppOrders()); toast('Using the orders saved in the app','ok'); trRender(); }
+function trRmOrd(k){ k=decodeURIComponent(k); const m=trRm(), i=m.indexOf(k); if(i<0) m.push(k); else m.splice(i,1); LS.set(trRmKey(),m); trTouch(); trRender(); }
+function trUseApp(){ const ov=document.getElementById('trPickOv'); if(ov) ov.remove(); LS.set('iat_tr_file_'+trDay(),null); trNewRows(); trSaveOrd(trAppOrders()); trTouch(); toast('Using the orders saved in the app','ok'); trRender(); }
+function trNewRows(){ LS.set(trRmKey(),[]); LS.set(trQKey(),{}); }   // other order lines -> old take-outs and quantity changes no longer apply
+let _trEditQ=false;
+function trEditQ(){ _trEditQ=!_trEditQ; trRender(); }
+function trQty(k,v){                                // change the quantity of one order line (0 = that line is not counted)
+  k=decodeURIComponent(k); const q=trQ(), row=trRowsEff().find(r=>r.lk===k);
+  if(v===''||v==null||(row&&trNum(v)===row.q0)) delete q[k]; else q[k]=trNum(v);
+  LS.set(trQKey(),q); trTouch(); trRender();
+}
 function trCalc(){
   trOrdSync();
   const i=trIn(), man=trMan(), n=trNum(i.n), batches=n/TREP.BATCH;
   const calc={n,batches,raw:n*TREP.RAW,defrost:n*TREP.KG,chem:batches*TREP.CHEM,water:batches*TREP.WATER};
-  const rm=trRm(), allRows=(_trOrd&&_trOrd.rows)||[], rows=allRows.filter(r=>!rm.includes(trOK(r)));
+  const rm=trRm(), allRows=(_trOrd&&_trOrd.rows)||[], rows=trRowsEff();
   const removed=[...new Set(allRows.filter(r=>rm.includes(trOK(r))).map(trOK))];
   const byProd=new Map(), byOrd=new Map();
   rows.forEach(r=>{
     const kg=trKg(r.product,r.qty), pk=String(r.product).toLowerCase().replace(/\s+/g,' ').trim();
     const ok=trOK(r);
-    if(!byProd.has(pk)) byProd.set(pk,{name:r.product,qty:0,kg:0,ords:new Set()});
-    const p=byProd.get(pk); p.qty+=r.qty; p.kg+=kg; p.ords.add(ok);
-    if(!byOrd.has(ok)) byOrd.set(ok,{key:ok,num:r.num,customer:r.customer,kg:0,items:[],lines:[]});
-    const o=byOrd.get(ok); o.kg+=kg; o.items.push(r.product+' × '+trF(r.qty)); o.lines.push({p:r.product,q:r.qty,kg});
+    if(r.qty>0){ if(!byProd.has(pk)) byProd.set(pk,{name:r.product,qty:0,kg:0,ords:new Set()});
+      const p=byProd.get(pk); p.qty+=r.qty; p.kg+=kg; p.ords.add(ok); }
+    if(!byOrd.has(ok)) byOrd.set(ok,{key:ok,num:r.num,customer:r.customer,kg:0,items:[],lines:[],all:[]});
+    const o=byOrd.get(ok); o.all.push({p:r.product,q:r.qty,q0:r.q0,lk:r.lk,edited:r.edited});
+    if(r.qty>0){ o.kg+=kg; o.items.push(r.product+' × '+trF(r.qty)); o.lines.push({p:r.product,q:r.qty,kg}); }
   });
-  const prods=[...byProd.values()].sort((a,b)=>b.kg-a.kg), ords=[...byOrd.values()].sort((a,b)=>(trNum(a.num)-trNum(b.num))||String(a.customer).localeCompare(String(b.customer)));
+  const ordsAll=[...byOrd.values()].sort((a,b)=>(trNum(a.num)-trNum(b.num))||String(a.customer).localeCompare(String(b.customer)));
+  const prods=[...byProd.values()].sort((a,b)=>b.kg-a.kg), ords=ordsAll.filter(o=>o.lines.length);
   const ordersKg=prods.reduce((s,p)=>s+p.kg,0);
   const manOrderKg=man.filter(x=>x.t==='order').reduce((s,x)=>s+trKg(x.l,x.q),0);
   const manOut=man.filter(x=>x.t==='out').reduce((s,x)=>s+trNum(x.q),0), manIn=man.filter(x=>x.t==='in').reduce((s,x)=>s+trNum(x.q),0);
@@ -8651,21 +8692,21 @@ function trCalc(){
   const inp=calc.defrost+calc.chem+calc.water+open+ret+manIn;
   const out=ordersKg+manOrderKg+trim+close+manOut;
   const diff=out-inp, pct=inp?diff/inp*100:0;
-  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed};
+  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed,ordsAll};
 }
 function trVerdict(diff,pct){
   const z=Math.abs(pct)<0.05, c=z?'var(--muted)':(diff<0?'var(--red)':'var(--teal)');
   return `<span style="color:${c};font-weight:800">${trSign(diff)} kg &nbsp;(${pct>0?'+':''}${Math.round(pct*10)/10}%)</span> <span style="color:var(--muted);font-size:.62rem">${z?'':(diff<0?'loss':'gain')}</span>`;
 }
-function trSet(k,v){ const i=trIn(); i[k]=v; LS.set(trKey(),i); trRender(); }
-function trSetDate(v){ _trDate=v||null; trRender(); }
+function trSet(k,v){ const i=trIn(); i[k]=v; if(k==='open') i.openFrom=''; LS.set(trKey(),i); trTouch(); trRender(); }
+function trSetDate(v){ _trDate=v||null; _trEditQ=false; trRender(); trLoadDay(trDay()); }
 function trRender(){
   const box=document.getElementById('trBody'); if(!box) return;
   const r=trCalc(), c=r.calc, line=(a,b,x)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:.74rem;border-bottom:1px dashed var(--b1)"><span style="color:var(--muted)">${a}</span><span style="text-align:right">${b}${x?` <span style="color:var(--muted);font-size:.62rem">${x}</span>`:''}</span></div>`;
   const card=(t,body,col)=>`<div style="background:var(--s1);border:1px solid var(--b1);border-radius:10px;padding:10px 12px"><div style="font-size:.66rem;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;color:${col||'var(--blue2)'};margin-bottom:6px">${t}</div>${body}</div>`;
   const inp=(k,ph,w)=>`<input type="number" step="0.1" inputmode="decimal" value="${trEsc(r.i[k])}" placeholder="${ph}" onchange="trSet('${k}',this.value)" style="width:${w||'100%'};background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:7px;font-size:.8rem"/>`;
   const lab=(t,el)=>`<label style="display:flex;flex-direction:column;gap:3px;font-size:.62rem;color:var(--muted)">${t}${el}</label>`;
-  document.getElementById('trSub').textContent=trDay()+' · '+(_trOrd?(_trOrd.src==='excel'?trEsc(_trOrd.file||''):_trOrd.src==='archive'?'🗄 archive '+trEsc(_trOrd.file||''):'orders saved in the app')+' · '+new Date(_trOrd.read).toTimeString().slice(0,5):'no orders file chosen');
+  document.getElementById('trSub').textContent=trDay()+' · '+(_trOrd?(_trOrd.src==='excel'?trEsc(_trOrd.file||''):_trOrd.src==='archive'?'🗄 archive '+trEsc(_trOrd.file||''):_trOrd.src==='day'?'📅 saved tender orders of this day':'orders saved in the app')+' · '+new Date(_trOrd.read).toTimeString().slice(0,5):'no orders file chosen');
   let h='';
   h+=card('1 · Cartons',
     `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Cartons used',inp('n','0'))}${lab('Date',`<input type="date" value="${trDay()}" onchange="trSetDate(this.value)" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.78rem"/>`)}</div>`
@@ -8673,16 +8714,20 @@ function trRender(){
     +line('After defrost (10 kg per carton)',trF(c.defrost)+' kg')+line('Chemical (1.4 kg per machine)',trF(c.chem)+' kg')+line('Water (20 kg per machine)',trF(c.water)+' kg')
     +line('<b>Into the tenderizer</b>','<b>'+trF(c.defrost+c.chem+c.water)+' kg</b>')+`</div>`,'var(--amber)');
   h+=card('2 · Balances, returns, trimming (typed by you, kg)',
-    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start',inp('open','0'))}${lab('Returns (added at start)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`,'var(--blue2)');
+    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (added at start)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`,'var(--blue2)');
   const sums=r.prods.map(p=>`<tr><td style="padding:3px 0">${trEsc(p.name)}</td><td style="text-align:right">${p.ords.size}</td><td style="text-align:right">${trF(p.qty)}</td><td style="text-align:right"><b>${trF(p.kg)}</b></td></tr>`).join('');
-  const ords=r.ords.map(o=>line(`<span onclick="trRmOrd('${trEnc(o.key)}')" title="Take this order out of the report" style="color:var(--red);cursor:pointer;padding:0 6px 0 0">✕</span><b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}`,trF(o.kg)+' kg',trEsc(o.items.join(' · ')))).join('')
+  const qIn=l=>`<div style="display:flex;align-items:center;gap:6px;padding:2px 0 2px 22px;font-size:.7rem"><span style="flex:1;color:${l.q>0?'var(--txt)':'var(--muted)'}">${trEsc(l.p)}${l.edited?` <span style="color:var(--amber);font-size:.6rem">was ${trF(l.q0)}</span>`:''}</span><input type="number" step="0.1" inputmode="decimal" value="${trEsc(l.q)}" onchange="trQty('${trEnc(l.lk)}',this.value)" style="width:70px;background:var(--s2);color:var(--amber);border:1px solid ${l.edited?'var(--amber)':'var(--b2)'};border-radius:6px;padding:4px;font-size:.74rem;text-align:right"/></div>`;
+  const ordH=o=>line(`<span onclick="trRmOrd('${trEnc(o.key)}')" title="Take this order out of the report" style="color:var(--red);cursor:pointer;padding:0 6px 0 0">✕</span><b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}`,trF(o.kg)+' kg',_trEditQ?'':trEsc(o.items.join(' · '))+(o.all.some(l=>l.edited)?' <span style="color:var(--amber)">✏️</span>':''));
+  const ords=(_trEditQ?r.ordsAll.map(o=>ordH(o)+o.all.map(qIn).join('')):r.ords.map(ordH)).join('')
     +r.removed.map(k=>`<div style="display:flex;gap:8px;padding:3px 0;font-size:.7rem;color:var(--muted);border-bottom:1px dashed var(--b1)"><span onclick="trRmOrd('${trEnc(k)}')" title="Put it back" style="color:var(--teal);cursor:pointer">↩</span><s>${trEsc(k.replace('|',' '))}</s> <span>taken out</span></div>`).join('');
   const ff=trFile();
   h+=card('3 · Tender orders ('+r.orderCount+' orders)',
-    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><div style="flex:1;min-width:120px;font-size:.72rem">${ff?'📊 <b>'+trEsc(ff.name)+'</b>':(_trOrd&&_trOrd.src==='archive'?'🗄 From the archive: <b>'+trEsc(_trOrd.file||'')+'</b>':_trOrd&&_trOrd.src==='app'?'From the orders saved in the app':'<span style="color:var(--amber)">Choose the Excel file the orders come from</span>')}</div><button class="btn btn-teal btn-sm" onclick="trPick()" style="font-size:.7rem;padding:4px 10px">📂 ${ff?'Change':'Choose'} file</button><button class="btn btn-blue btn-sm" onclick="trFromArchive()" style="font-size:.7rem;padding:4px 10px">🗄 From archive</button></div>`
+    `<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><div style="flex:1;min-width:120px;font-size:.72rem">${ff?'📊 <b>'+trEsc(ff.name)+'</b>':(_trOrd&&_trOrd.src==='archive'?'🗄 From the archive: <b>'+trEsc(_trOrd.file||'')+'</b>':_trOrd&&_trOrd.src==='app'?'From the orders saved in the app':_trOrd&&_trOrd.src==='day'?'📅 Tender orders saved for <b>'+trEsc(trDay())+'</b>':'<span style="color:var(--amber)">No tender orders saved for this day yet. Choose a file, the archive, or 📸</span>')}</div><button class="btn btn-teal btn-sm" onclick="trPick()" style="font-size:.7rem;padding:4px 10px">📂 ${ff?'Change':'Choose'} file</button><button class="btn btn-blue btn-sm" onclick="trFromArchive()" style="font-size:.7rem;padding:4px 10px">🗄 From archive</button></div>`
+    +`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="btn btn-sm ${_trOrd&&_trOrd.src==='day'?'btn-teal':'btn-ghost'}" onclick="trUseDay()" style="font-size:.7rem;padding:4px 10px">📅 This day's saved orders</button><button class="btn btn-ghost btn-sm" onclick="trKeepNow()" style="font-size:.7rem;padding:4px 10px">📸 Save the app's tender orders as this day</button>${r.ordsAll.length?`<button class="btn btn-sm ${_trEditQ?'btn-amber':'btn-ghost'}" onclick="trEditQ()" style="font-size:.7rem;padding:4px 10px">✏️ ${_trEditQ?'Done':'Change quantities'}</button>`:''}</div>`
+    +`<div id="trDaySt" style="font-size:.62rem;color:var(--muted);margin-bottom:6px">${trEsc(_trDaySt[trDay()]||'')}</div>`
     +`<div style="font-size:.62rem;color:var(--muted);margin-bottom:6px">Sheet: <input value="${trEsc(trSheetName())}" onchange="LS.set('iat_tr_sheetname',this.value.trim()||'tender order')" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.68rem;width:120px"/> · the file is remembered for this date</div>`
     +(r.prods.length?`<table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="color:var(--muted);font-size:.62rem"><td>Product</td><td style="text-align:right">Orders</td><td style="text-align:right">Qty</td><td style="text-align:right">KG</td></tr>${sums}<tr style="border-top:1px solid var(--b2)"><td colspan="3" style="padding-top:4px"><b>Total orders</b></td><td style="text-align:right;padding-top:4px"><b>${trF(r.ordersKg)}</b></td></tr></table>`:'<div style="font-size:.74rem;color:var(--muted)">No tender orders found.</div>')
-    +(ords?`<div style="margin-top:8px;font-size:.62rem;color:var(--muted)">Each order</div>${ords}`:''),'var(--teal)');
+    +(ords?`<div style="margin-top:8px;font-size:.62rem;color:var(--muted)">Each order${_trEditQ?' · type the new quantity (0 = not counted). The saved orders do not change.':''}</div>${ords}`:''),'var(--teal)');
   const mans=r.man.map((x,k)=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:.74rem;border-bottom:1px dashed var(--b1)"><span onclick="trDelMan(${k})" style="color:var(--red);cursor:pointer;padding:0 4px">✕</span><span style="flex:1">${x.t==='order'?'📦 extra order'+(x.c?' · '+trEsc(x.c):''):x.t==='in'?'⬇ other input':'⬆ other output'} · ${trEsc(x.l||'')}${x.t==='order'?' × '+trF(trNum(x.q)):''}</span><b>${trF(x.t==='order'?trKg(x.l,x.q):trNum(x.q))} kg</b></div>`).join('');
   h+=card('4 · Extras (orders not entered, anything else)',
     (mans||'<div style="font-size:.7rem;color:var(--muted);padding:2px 0 6px">None.</div>')
@@ -8706,9 +8751,9 @@ function trAddMan(){
   const t=document.getElementById('trT').value, l=document.getElementById('trL').value.trim(), q=trNum(document.getElementById('trK').value);
   if(!q){toast('Type the quantity','err');return;}
   if(t==='order'&&!l){toast('Type the product','err');return;}
-  const m=trMan(); m.push({t,l,q,c:(t==='order'?(document.getElementById('trC').value||'').trim():'')}); LS.set(trManKey(),m); trRender();
+  const m=trMan(); m.push({t,l,q,c:(t==='order'?(document.getElementById('trC').value||'').trim():'')}); LS.set(trManKey(),m); trTouch(); trRender();
 }
-function trDelMan(k){ const m=trMan(); m.splice(k,1); LS.set(trManKey(),m); trRender(); }
+function trDelMan(k){ const m=trMan(); m.splice(k,1); LS.set(trManKey(),m); trTouch(); trRender(); }
 function trText(){
   const r=trCalc(), c=r.calc, L=[];
   L.push('📈 *Tender report* '+trDay(),'');
@@ -8724,8 +8769,8 @@ function trText(){
 
 // ── PRESENTED report: no machine loads / input / defrost / chemical / water / start balance / result ──
 function trPresentData(){
-  const r=trCalc(), rows=((_trOrd&&_trOrd.rows)||[]).slice();
-  let last=0; rows.forEach(x=>{const n=parseInt(x.num); if(isFinite(n)&&n>last) last=n;});
+  const r=trCalc(), rows=trRowsEff().filter(x=>x.qty>0);
+  let last=0; ((_trOrd&&_trOrd.rows)||[]).forEach(x=>{const n=parseInt(x.num); if(isFinite(n)&&n>last) last=n;});
   const ords=r.ords.map(o=>({num:o.num,customer:o.customer,kg:o.kg,items:o.items,lines:o.lines,extra:false}));
   r.man.filter(x=>x.t==='order').forEach(x=>{ last++; ords.push({num:last,customer:x.c||'Extra order',kg:trKg(x.l,x.q),items:[x.l+' × '+trF(trNum(x.q))],lines:[{p:x.l,q:trNum(x.q),kg:trKg(x.l,x.q)}],extra:true}); });
   const g=new Map();
@@ -8866,6 +8911,121 @@ function trPrint(){
   <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`;
   const w=window.open('','_blank'); if(!w){toast('Allow pop-ups to open the report','err');return;}
   w.document.write(html); w.document.close();
+}
+// ══ TENDER DAYS: each production date keeps its own tender orders + its report, on OneDrive ══
+//   IAT_tender_days/YYYY-MM-DD.json         the tender order lines of that date (header date). Written by itself:
+//        on every ☁ Save, before Clear / Reset, when the header date changes (for the old date),
+//        and on 📂 Backup (read from the "tender order" sheet; after a backup a plain Save no longer overwrites it).
+//   IAT_tender_days/YYYY-MM-DD_report.json  what is typed in T.Report for that date (cartons, balances, returns,
+//        trimming, extras, taken-out orders, changed quantities) -> the same on every device, kept for later.
+//   Balance at start = balance at end of the closest earlier report (up to 10 days back), until you type it.
+const TDAY=(()=>{
+  const DIR='IAT_tender_days', G='https://graph.microsoft.com/v1.0/me/drive/root:/';
+  const isArc=()=>!!window.IAT_ARCHIVE;
+  async function tok(i){ try{ return await getODTokenSilent(); }catch(e){ if(i) return await getODToken(); throw e; } }
+  async function getJ(name,t){ const r=await fetch(`${G}${DIR}/${name}.json:/content`,{headers:{Authorization:'Bearer '+t}}); if(r.status===404) return null; if(!r.ok) throw new Error('read '+r.status); return await r.json(); }
+  async function putJ(name,obj,t){ const r=await fetch(`${G}${DIR}/${name}.json:/content`,{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(obj)}); if(!r.ok) throw new Error('save '+r.status); }
+  const hdr=()=>(document.getElementById('orderDate')||{}).value||todayStr();
+  // src: 'app' (automatic, from the app), 'backup' (📂 Backup, from the Excel), 'manual' (📸 in T.Report)
+  async function snap(date,src,rows,interactive){
+    if(isArc()||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')) return false;
+    rows=rows||trAppRows();
+    if(!rows.length){ if(interactive) toast('No tender orders in the app','err'); return false; }
+    const sk='iat_td_sig_'+date, sig=src+JSON.stringify(rows);
+    if(src==='app'&&LS.get(sk,'')===sig) return false;                       // nothing changed since the last time
+    const t=await tok(interactive);
+    if(src==='app'){ const old=await getJ(date,t).catch(()=>null); if(old&&(old.src==='backup'||old.src==='manual')){ LS.set(sk,sig); return false; } }
+    await putJ(date,{version:1,date,src,savedTs:Date.now(),dev:LS.get('iat_dev_id',''),rows},t);
+    LS.set(sk,sig);
+    if(typeof _trDaySt!=='undefined') _trDaySt[date]='✓ Tender orders of '+date+' saved ('+rows.length+' lines, '+new Date().toTimeString().slice(0,5)+')';
+    return true;
+  }
+  const safe=(date,src,rows)=>snap(date,src,rows,false).catch(e=>console.warn('tender day not saved',e));
+  async function fromBackup(date,fileId,token){                              // 📂 Backup: the tender sheet as it is now = the final orders of this date
+    try{
+      let rows=[];
+      try{ rows=await trReadTenderSheet(fileId,token,'production.xlsm'); }catch(e){ console.warn('tender sheet not read',e); }
+      if(!rows.length) rows=trAppRows();
+      if(await snap(date,'backup',rows,false)) toast('📅 Tender orders of '+date+' kept for the T.Report','ok');
+    }catch(e){ console.warn('tender day (backup) not saved',e); }
+  }
+  function init(){
+    if(isArc()) return;
+    ['saveAppToOneDrive','saveToOneDriveAuto'].forEach(f=>{ const o=window[f]; if(typeof o!=='function') return;
+      window[f]=async function(){ const r=await o.apply(this,arguments); safe(hdr(),'app'); return r; }; });
+    ['clearAllTender','clearAll','resetAll'].forEach(f=>{ const o=window[f]; if(typeof o!=='function') return;
+      window[f]=function(){ safe(hdr(),'app'); return o.apply(this,arguments); }; });
+    const el=document.getElementById('orderDate'); if(!el) return;
+    let prev=el.value;
+    el.addEventListener('change',()=>{ const p=prev; prev=el.value; if(p&&p!==el.value) safe(p,'app'); });   // a new date: the old date keeps what it had
+    setInterval(()=>{ prev=el.value; },4000);                                // date changed by another device (Live): that device saved it
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+  return {snap,fromBackup,getJ,putJ,tok,DIR};
+})();
+
+// ── T.Report <-> OneDrive (one report per date, shared by every device) ──
+const _trDaySt={};
+const trTsKey=d=>'iat_tr_ts_'+d;
+function trPackDay(d){ return {version:1,date:d,ts:LS.get(trTsKey(d),0),in:LS.get('iat_tr_in_'+d,{})||{},man:LS.get('iat_tr_man_'+d,[])||[],rm:LS.get('iat_tr_rm_'+d,[])||[],qty:LS.get('iat_tr_qty_'+d,{})||{},
+  file:LS.get('iat_tr_file_'+d,null),ord:(function(){ const o=LS.get('iat_tr_orders_'+d,null); return o&&o.src!=='day'?o:null; })()}; }
+const _trPushT={};
+function trTouch(){                                 // something was typed for this date: keep it and send it to OneDrive (after a short pause)
+  const d=trDay(); LS.set(trTsKey(d),Date.now());
+  clearTimeout(_trPushT[d]); _trPushT[d]=setTimeout(()=>trPushDay(d),1500);
+}
+async function trPushDay(d){
+  if(window.IAT_ARCHIVE) return;
+  try{ const t=await TDAY.tok(false); await TDAY.putJ(d+'_report',trPackDay(d),t); _trDaySt[d]='☁ Report of '+d+' saved '+new Date().toTimeString().slice(0,5); }
+  catch(e){ _trDaySt[d]='⚠ Report not saved to OneDrive yet ('+(e.message||e)+') - it is kept on this device'; }
+  const st=document.getElementById('trDaySt'); if(st&&trDay()===d) st.textContent=_trDaySt[d];
+}
+function trPrevDay(d,k){ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()-k); return x.toISOString().slice(0,10); }
+let _trLoadSeq=0;
+async function trLoadDay(d){
+  const seq=++_trLoadSeq; let t;
+  try{ t=await TDAY.tok(false); }catch(e){ return; }                       // not signed in to OneDrive: works on this device only
+  try{
+    const rep=await TDAY.getJ(d+'_report',t);
+    if(rep&&trNum(rep.ts)>LS.get(trTsKey(d),0)){                             // newer on OneDrive (typed on another device)
+      LS.set('iat_tr_in_'+d,rep.in||{}); LS.set('iat_tr_man_'+d,rep.man||[]); LS.set('iat_tr_rm_'+d,rep.rm||[]); LS.set('iat_tr_qty_'+d,rep.qty||{});
+      LS.set('iat_tr_file_'+d,rep.file||null); if(rep.ord) LS.set('iat_tr_orders_'+d,rep.ord);
+      LS.set(trTsKey(d),trNum(rep.ts)); if(_trOrdDay===d) _trOrdDay='';
+    }
+    const cur=LS.get('iat_tr_orders_'+d,null);
+    if(!LS.get('iat_tr_file_'+d,null)&&(!cur||cur.src==='day')){             // no own choice for this date -> the day's saved orders
+      const day=await TDAY.getJ(d,t);
+      if(day&&Array.isArray(day.rows)){ const o={src:'day',file:d,read:day.savedTs||Date.now(),rows:day.rows}; LS.set('iat_tr_orders_'+d,o); if(_trOrdDay===d) _trOrdDay=''; }
+      else if(!cur){                                                        // days from before: the 📂 Backup file of that date (OneDrive production_YYYY-MM-DD.xlsm), if there is one
+        const m=await fetch(`https://graph.microsoft.com/v1.0/me/drive/root:/production_${d}.xlsm?$select=id,name,lastModifiedDateTime`,{headers:{Authorization:'Bearer '+t}});
+        if(m.ok){ const f=await m.json(); LS.set('iat_tr_file_'+d,{id:f.id,name:f.name,mod:f.lastModifiedDateTime});
+          if(trDay()===d){ try{ trSaveOrd(await trFetchExcel(true)); _trDaySt[d]='📊 Orders of '+d+' read from the backup '+f.name; }catch(e){} } }
+      }
+    }
+    const i=Object.assign({open:''},LS.get('iat_tr_in_'+d,{})||{});
+    if(String(i.open)===''){                                                 // balance at start = end balance of the last report before
+      for(let k=1;k<=10;k++){ const pd=trPrevDay(d,k), pr=await TDAY.getJ(pd+'_report',t).catch(()=>null);
+        if(pr&&pr.in&&String(pr.in.close==null?'':pr.in.close)!==''){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); LS.set(trTsKey(d),Date.now()); trPushDay(d); break; } }
+    }
+  }catch(e){ _trDaySt[d]='⚠ Could not read '+d+' from OneDrive: '+(e.message||e); }
+  if(seq===_trLoadSeq&&trDay()===d){ trOrdSync(); trRender(); }
+}
+async function trUseDay(){
+  const d=trDay();
+  LS.set('iat_tr_file_'+d,null);
+  try{ const t=await TDAY.tok(true), day=await TDAY.getJ(d,t);
+    if(!day||!Array.isArray(day.rows)){ toast('No tender orders saved for '+d,'err'); return; }
+    trNewRows(); trSaveOrd({src:'day',file:d,read:day.savedTs||Date.now(),rows:day.rows}); trTouch();
+    toast('📅 '+day.rows.length+' tender order lines of '+d,'ok'); trRender();
+  }catch(e){ toast('⚠ '+(e.message||e),'err'); }
+}
+function trKeepNow(){
+  const d=trDay(), rows=trAppRows();
+  if(!rows.length){ toast('No tender orders in the app now','err'); return; }
+  confDlg('Save the '+rows.length+' tender order lines that are in the app now as the orders of '+d+'?',async()=>{
+    try{ await TDAY.snap(d,'manual',rows,true); LS.set('iat_tr_file_'+d,null); trNewRows(); trSaveOrd({src:'day',file:d,read:Date.now(),rows}); trTouch(); toast('📸 Saved as '+d,'ok'); trRender(); }
+    catch(e){ toast('⚠ '+(e.message||e),'err'); }
+  });
 }
 document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} });
 </script>
