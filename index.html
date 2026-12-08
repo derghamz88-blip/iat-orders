@@ -8660,7 +8660,13 @@ const trEnc=k=>encodeURIComponent(k).replace(/'/g,'%27');
 function trRmOrd(k){ k=decodeURIComponent(k); const m=trRm(), i=m.indexOf(k); if(i<0) m.push(k); else m.splice(i,1); LS.set(trRmKey(),m); trTouch(); trRender(); }
 function trUseApp(){ const ov=document.getElementById('trPickOv'); if(ov) ov.remove(); LS.set('iat_tr_file_'+trDay(),null); trNewRows(); trSaveOrd(trAppOrders()); trTouch(); toast('Using the orders saved in the app','ok'); trRender(); }
 function trNewRows(){ LS.set(trRmKey(),[]); LS.set(trQKey(),{}); }   // other order lines -> old take-outs and quantity changes no longer apply
-let _trEditQ=false;
+let _trEditQ=false, _trEditOne=null;
+function trEditOrd(k){ k=decodeURIComponent(k); _trEditOne=_trEditOne===k?null:k; trRender(); }
+function trAddLine(ek){                             // add a product line to an order of the list (kept with that order and its number)
+  const k=decodeURIComponent(ek), l=(document.getElementById('trAL_'+ek)||{}).value, q=trNum((document.getElementById('trAQ_'+ek)||{}).value);
+  if(!l||!l.trim()){toast('Type the product','err');return;} if(!q){toast('Type the quantity','err');return;}
+  const o=trCalc().ordsAll.find(x=>x.key===k); const m=trMan(); m.push({t:'order',l:l.trim(),q,c:o?o.customer:'',k,num:o?o.num:''}); LS.set(trManKey(),m); trTouch(); trRender();
+}
 function trEditQ(){ _trEditQ=!_trEditQ; trRender(); }
 function trQty(k,v){                                // change the quantity of one order line (0 = that line is not counted)
   k=decodeURIComponent(k); const q=trQ(), row=trRowsEff().find(r=>r.lk===k);
@@ -8684,6 +8690,8 @@ function trCalc(){
     if(r.qty>0){ o.kg+=kg; o.items.push(r.product+' × '+trF(r.qty)); o.lines.push({p:r.product,q:r.qty,kg}); }
   });
   const ordsAll=[...byOrd.values()].sort((a,b)=>(trNum(a.num)-trNum(b.num))||String(a.customer).localeCompare(String(b.customer)));
+  man.forEach((x,mi)=>{ if(x.t!=='order'||!x.k||!byOrd.has(x.k)) return;            // a line added to an order of the list
+    const o=byOrd.get(x.k), kg=trKg(x.l,x.q); o.kg+=kg; o.items.push(x.l+' × '+trF(trNum(x.q))+' (added)'); o.lines.push({p:x.l,q:trNum(x.q),kg,added:true}); o.adds=(o.adds||[]).concat([{mi,p:x.l,q:trNum(x.q)}]); });
   const prods=[...byProd.values()].sort((a,b)=>b.kg-a.kg), ords=ordsAll.filter(o=>o.lines.length);
   const ordersKg=prods.reduce((s,p)=>s+p.kg,0);
   const manOrderKg=man.filter(x=>x.t==='order').reduce((s,x)=>s+trKg(x.l,x.q),0);
@@ -8717,8 +8725,11 @@ function trRender(){
     `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (added at start)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`,'var(--blue2)');
   const sums=r.prods.map(p=>`<tr><td style="padding:3px 0">${trEsc(p.name)}</td><td style="text-align:right">${p.ords.size}</td><td style="text-align:right">${trF(p.qty)}</td><td style="text-align:right"><b>${trF(p.kg)}</b></td></tr>`).join('');
   const qIn=l=>`<div style="display:flex;align-items:center;gap:6px;padding:2px 0 2px 22px;font-size:.7rem"><span style="flex:1;color:${l.q>0?'var(--txt)':'var(--muted)'}">${trEsc(l.p)}${l.edited?` <span style="color:var(--amber);font-size:.6rem">was ${trF(l.q0)}</span>`:''}</span><input type="number" step="0.1" inputmode="decimal" value="${trEsc(l.q)}" onchange="trQty('${trEnc(l.lk)}',this.value)" style="width:70px;background:var(--s2);color:var(--amber);border:1px solid ${l.edited?'var(--amber)':'var(--b2)'};border-radius:6px;padding:4px;font-size:.74rem;text-align:right"/></div>`;
-  const ordH=o=>line(`<span onclick="trRmOrd('${trEnc(o.key)}')" title="Take this order out of the report" style="color:var(--red);cursor:pointer;padding:0 6px 0 0">✕</span><b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}`,trF(o.kg)+' kg',_trEditQ?'':trEsc(o.items.join(' · '))+(o.all.some(l=>l.edited)?' <span style="color:var(--amber)">✏️</span>':''));
-  const ords=(_trEditQ?r.ordsAll.map(o=>ordH(o)+o.all.map(qIn).join('')):r.ords.map(ordH)).join('')
+  const isEd=o=>_trEditQ||_trEditOne===o.key;
+  const ordH=o=>line(`<span onclick="trRmOrd('${trEnc(o.key)}')" title="Take this order out of the report" style="color:var(--red);cursor:pointer;padding:0 6px 0 0">✕</span><span onclick="trEditOrd('${trEnc(o.key)}')" title="Change this order" style="cursor:pointer;padding:0 6px 0 0">✏️</span><b>${trEsc(o.num===''?'':'#'+o.num)}</b> ${trEsc(o.customer)}${(o.adds||o.all.some(l=>l.edited))?' <span style="color:var(--amber);font-size:.6rem">changed</span>':''}`,trF(o.kg)+' kg',isEd(o)?'':trEsc(o.items.join(' · ')));
+  const addIn=o=>`<div style="padding:2px 0 2px 22px">${(o.adds||[]).map(a=>`<div style="display:flex;gap:6px;font-size:.7rem;padding:2px 0"><span style="flex:1;color:var(--teal)">＋ ${trEsc(a.p)} × ${trF(a.q)}</span><span onclick="trDelMan(${a.mi})" style="color:var(--red);cursor:pointer">✕</span></div>`).join('')}
+    <div style="display:flex;gap:6px;margin-top:3px"><input id="trAL_${trEsc(trEnc(o.key))}" list="trProds" placeholder="add product" style="flex:1;min-width:90px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.72rem"/><input id="trAQ_${trEsc(trEnc(o.key))}" type="number" step="0.1" inputmode="decimal" placeholder="trays / kg" style="width:70px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.72rem"/><button class="btn btn-teal btn-sm" onclick="trAddLine('${trEnc(o.key)}')" style="font-size:.68rem;padding:3px 8px">＋</button></div></div>`;
+  const ords=r.ordsAll.filter(o=>isEd(o)||o.lines.length).map(o=>ordH(o)+(isEd(o)?o.all.map(qIn).join('')+addIn(o):'')).join('')
     +r.removed.map(k=>`<div style="display:flex;gap:8px;padding:3px 0;font-size:.7rem;color:var(--muted);border-bottom:1px dashed var(--b1)"><span onclick="trRmOrd('${trEnc(k)}')" title="Put it back" style="color:var(--teal);cursor:pointer">↩</span><s>${trEsc(k.replace('|',' '))}</s> <span>taken out</span></div>`).join('');
   const ff=trFile();
   h+=card('3 · Tender orders ('+r.orderCount+' orders)',
@@ -8728,17 +8739,17 @@ function trRender(){
     +`<div style="font-size:.62rem;color:var(--muted);margin-bottom:6px">Sheet: <input value="${trEsc(trSheetName())}" onchange="LS.set('iat_tr_sheetname',this.value.trim()||'tender order')" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.68rem;width:120px"/> · the file is remembered for this date</div>`
     +(r.prods.length?`<table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="color:var(--muted);font-size:.62rem"><td>Product</td><td style="text-align:right">Orders</td><td style="text-align:right">Qty</td><td style="text-align:right">KG</td></tr>${sums}<tr style="border-top:1px solid var(--b2)"><td colspan="3" style="padding-top:4px"><b>Total orders</b></td><td style="text-align:right;padding-top:4px"><b>${trF(r.ordersKg)}</b></td></tr></table>`:'<div style="font-size:.74rem;color:var(--muted)">No tender orders found.</div>')
     +(ords?`<div style="margin-top:8px;font-size:.62rem;color:var(--muted)">Each order${_trEditQ?' · type the new quantity (0 = not counted). The saved orders do not change.':''}</div>${ords}`:''),'var(--teal)');
-  const mans=r.man.map((x,k)=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:.74rem;border-bottom:1px dashed var(--b1)"><span onclick="trDelMan(${k})" style="color:var(--red);cursor:pointer;padding:0 4px">✕</span><span style="flex:1">${x.t==='order'?'📦 extra order'+(x.c?' · '+trEsc(x.c):''):x.t==='in'?'⬇ other input':'⬆ other output'} · ${trEsc(x.l||'')}${x.t==='order'?' × '+trF(trNum(x.q)):''}</span><b>${trF(x.t==='order'?trKg(x.l,x.q):trNum(x.q))} kg</b></div>`).join('');
+  const mans=r.man.map((x,k)=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:.74rem;border-bottom:1px dashed var(--b1)"><span onclick="trDelMan(${k})" style="color:var(--red);cursor:pointer;padding:0 4px">✕</span><span style="flex:1">${x.t==='order'?(x.k?'✏️ added to '+trEsc(x.num===''?'':'#'+x.num+' ')+trEsc(x.c||''):'📦 extra order'+(x.c?' · '+trEsc(x.c):'')):x.t==='in'?'⬇ other input':'⬆ other output'} · ${trEsc(x.l||'')}${x.t==='order'?' × '+trF(trNum(x.q)):''}</span><b>${trF(x.t==='order'?trKg(x.l,x.q):trNum(x.q))} kg</b></div>`).join('');
   h+=card('4 · Extras (orders not entered, anything else)',
     (mans||'<div style="font-size:.7rem;color:var(--muted);padding:2px 0 6px">None.</div>')
     +`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-      <select id="trT" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.74rem"><option value="order">order not entered</option><option value="out">other output (kg)</option><option value="in">other input (kg)</option></select>
+      <select id="trT" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.74rem"><option value="order">➕ new order (customer + product + trays/kg)</option><option value="out">⬆ other output, not an order (kg)</option><option value="in">⬇ other input (kg)</option></select>
       <input id="trC" placeholder="Customer (optional)" style="flex:1;min-width:110px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.74rem"/>
       <input id="trL" list="trProds" placeholder="Product / what" style="flex:1;min-width:110px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.74rem"/>
       <datalist id="trProds">${(typeof tenderProds!=='undefined'?tenderProds:[]).map(p=>`<option value="${trEsc(p)}">`).join('')}</datalist>
       <input id="trK" type="number" step="0.1" inputmode="decimal" placeholder="qty / kg" style="width:80px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:6px;font-size:.74rem"/>
       <button class="btn btn-teal btn-sm" onclick="trAddMan()" style="font-size:.72rem;padding:5px 10px">＋ Add</button></div>
-      <div style="font-size:.6rem;color:var(--muted);margin-top:4px">For "order not entered": product like <i>Zaki 400gr</i> and the number of trays (or kg for KG). In the presented report these get the next order numbers.</div>`,'var(--blue2)');
+      <div style="font-size:.6rem;color:var(--muted);margin-top:4px">To change an order of the list, tap ✏️ next to it (change a quantity, or ＋ add a product). A new order here: product like <i>Zaki 400gr</i> and the number of trays (or kg for KG); it gets the next order number. "Other output" is NOT an order and is not shown with the customers.</div>`,'var(--blue2)');
   h+=card('Result',
     line('Total input',trF(r.inp)+' kg')+line('Total output (orders + extras + trimming + end balance)',trF(r.out)+' kg')
     +`<div style="font-size:1.1rem;margin:8px 0 2px">${trVerdict(r.diff,r.pct)}</div>`
@@ -8771,8 +8782,9 @@ function trText(){
 function trPresentData(){
   const r=trCalc(), rows=trRowsEff().filter(x=>x.qty>0);
   let last=0; ((_trOrd&&_trOrd.rows)||[]).forEach(x=>{const n=parseInt(x.num); if(isFinite(n)&&n>last) last=n;});
-  const ords=r.ords.map(o=>({num:o.num,customer:o.customer,kg:o.kg,items:o.items,lines:o.lines,extra:false}));
-  r.man.filter(x=>x.t==='order').forEach(x=>{ last++; ords.push({num:last,customer:x.c||'Extra order',kg:trKg(x.l,x.q),items:[x.l+' × '+trF(trNum(x.q))],lines:[{p:x.l,q:trNum(x.q),kg:trKg(x.l,x.q)}],extra:true}); });
+  const ords=r.ords.map(o=>({num:o.num,customer:o.customer,kg:o.kg,items:o.items,lines:o.lines,extra:false,edited:!!(o.adds||o.all.some(l=>l.edited))}));
+  const inOrd=new Set(r.ords.map(o=>o.key));
+  r.man.filter(x=>x.t==='order'&&!(x.k&&inOrd.has(x.k))).forEach(x=>{ last++; ords.push({num:last,customer:x.c||'Extra order',kg:trKg(x.l,x.q),items:[x.l+' × '+trF(trNum(x.q))],lines:[{p:x.l,q:trNum(x.q),kg:trKg(x.l,x.q)}],extra:true}); });
   const g=new Map();
   rows.forEach(x=>{ const k=String(x.product).toLowerCase().replace(/\s+/g,' ').trim(); if(!g.has(k)) g.set(k,{name:x.product,qty:0,kg:0}); const p=g.get(k); p.qty+=x.qty; p.kg+=trKg(x.product,x.qty); });
   r.man.filter(x=>x.t==='order').forEach(x=>{ const k=String(x.l).toLowerCase().replace(/\s+/g,' ').trim(); if(!g.has(k)) g.set(k,{name:x.l,qty:0,kg:0}); const p=g.get(k); p.qty+=trNum(x.q); p.kg+=trKg(x.l,x.q); });
@@ -8810,7 +8822,7 @@ function trPresentDoc(print){
   const kgBig=x=>`<td class="num"><b>${trF(x)}</b><span> kg</span></td>`;
   const tray=o.trays.map(p=>`<tr class="g"><td>${e(p.name)}</td><td class="num">${trF(p.qty)}</td>${kgBig(p.kg)}</tr>`).join('');
   const lineH=l=>isKgP(l.p)?`<div class="it"><span>KG</span><span class="q">${trF(l.q)} kg</span></div>`:`<div class="it"><span>${e(l.p)}</span><span class="q">${trF(l.q)} trays</span><span class="eq">= ${trF(l.kg)} kg</span></div>`;
-  const oRow=x=>`<tr class="${x.extra?'ex':''}"><td><span class="badge">${e(x.num===''?'·':x.num)}</span><b>${e(x.customer)}</b><div class="its">${(x.lines||[]).map(lineH).join('')}</div></td><td class="num tot1"><b>${trF(x.kg)}</b><span> kg</span></td></tr>`;
+  const oRow=x=>`<tr class="${x.extra||x.edited?'ex':''}"><td><span class="badge">${e(x.num===''?'·':x.num)}</span><b>${e(x.customer)}</b>${x.edited?' <small style="color:#9a6b00">(changed)</small>':x.extra?' <small style="color:#9a6b00">(added)</small>':''}<div class="its">${(x.lines||[]).map(lineH).join('')}</div></td><td class="num tot1"><b>${trF(x.kg)}</b><span> kg</span></td></tr>`;
   const half=Math.ceil(N/2);
   const ordTable=list=>`<table><tr><th>Customer / order</th><th class="num">Total</th></tr>${list.map(oRow).join('')}</table>`;
   const ordersHtml=two?`<div class="two">${ordTable(d.ords.slice(0,half))}${ordTable(d.ords.slice(half))}</div>`:ordTable(d.ords);
