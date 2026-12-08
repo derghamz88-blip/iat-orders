@@ -528,10 +528,14 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 body.desk nav>div:first-child>div:has(.ntab){flex:1 1 0!important;min-width:0!important;}
 body.desk nav>div:first-child .ntab{font-size:.86rem!important;padding:9px 10px!important;}
 body.desk nav>div:first-child .ntab:hover{background:rgba(77,124,254,.06);}
-body.desk .olist{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));align-items:start;gap:8px;padding:10px 12px;}
-body.desk #viewList,body.desk #tenderViewList{grid-template-columns:repeat(auto-fill,minmax(380px,1fr));}
-body.desk .olist>.empty{grid-column:1/-1;}
-body.desk .olist>.cc{margin-bottom:0!important;}
+body.desk .olist{max-width:1000px;margin:0 auto;gap:8px;padding:12px 16px;}   /* one column, like the phone, centred */
+body.desk .cc-h{padding:11px 16px;}
+body.desk .pr{padding:10px 16px;}
+body.desk .pr-qb{width:28px;height:28px;font-size:1rem;}
+body.desk .pr-qi{width:48px;height:28px;font-size:.85rem;}
+body.desk #viewList .cc-name,body.desk #tenderViewList .cc-name{font-size:.95rem!important;}
+body.desk #viewList .cc>div:not(.cc-h),body.desk #tenderViewList .cc>div:not(.cc-h){font-size:.85rem!important;padding-top:6px!important;padding-bottom:6px!important;}
+body.desk .orders-head{padding-left:max(16px,calc((100% - 1000px)/2 + 16px));padding-right:max(16px,calc((100% - 1000px)/2 + 16px));}
 body.desk .cc-name{font-size:.95rem;}
 body.desk .pr-name{font-size:.9rem;}
 body.desk .pr-note{max-width:260px;}
@@ -1088,6 +1092,7 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
           <button class="btn btn-teal" style="flex:1" id="liveOnBtn" onclick="LIVE.turnOn()">⚡ Turn on Live</button>
           <button class="btn btn-ghost" style="flex:1;display:none" id="liveOffBtn" onclick="LIVE.turnOff()">Turn off Live</button>
         </div>
+        <button class="btn btn-ghost btn-sm" id="liveResetBtn" onclick="LIVE.resetPw()" style="align-self:flex-start">🔑 Forgot the password? Send me a new-password email</button>
         <div style="background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.2);border-radius:8px;padding:10px;font-size:.7rem;color:var(--red)">
           ⚠ وقت Live شغّال: Load from OneDrive بيغيّر البيانات على كل الموبايلات
         </div>
@@ -8883,6 +8888,7 @@ const LIVE=(()=>{
     if(b1) b1.style.display=on()&&state!=='signin'?'none':'';
     if(b2) b2.style.display=on()?'':'none';
     if(f) f.style.display=(on()&&state!=='signin')?'none':'flex';
+    const rb=document.getElementById('liveResetBtn'); if(rb) rb.style.display=(on()&&state!=='signin')?'none':'';
   }
 
   // ── apply a value that came from another phone ──
@@ -8991,6 +8997,15 @@ const LIVE=(()=>{
     return user;
   }
 
+  // ── forgot the password: Firebase emails a link to set a new one (same account, nothing else changes) ──
+  async function resetPw(){
+    const em=(document.getElementById('liveEmail')||{}).value?.trim();
+    if(!em){ toast('Write the Live email first, then tap 🔑 again','err'); return; }
+    if(!confirm('Send a "new password" email to '+em+'?\n\nOpen that mailbox, tap the link, choose a new password, then come back here and turn on Live with it.')) return;
+    try{ await load(); await fb.fa.sendPasswordResetEmail(auth,em); toast('📧 Sent to '+em+' (check Junk too)','ok'); }
+    catch(e){ toast('Live: '+(e.code==='auth/invalid-email'?'This email is not valid':(e.code||e.message)),'err'); }
+  }
+
   // ── turn Live on: load the shared data, or start it from this phone if it's empty ──
   async function turnOn(){
     try{
@@ -9046,7 +9061,7 @@ const LIVE=(()=>{
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&pending.size) flush(); });
 
   if(on()) start(); else setTimeout(()=>paint('off'),500);
-  return {turnOn,turnOff,info,flush,get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
+  return {turnOn,turnOff,resetPw,info,flush,get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
 })();
 </script>
 
