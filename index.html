@@ -2834,6 +2834,17 @@ async function saveOrdersToLoading(from,to,dateVal){
     });
     if(!r1.ok){const e=await r1.text();throw new Error('Loading write failed: '+e);}
 
+    // ── 1a. مسح الأسطر القديمة تحت آخر أوردر (لحد 1000) ──
+    // Before, only AI5:AQ{lastRow} was written, so when the list got shorter (an order deleted
+    // or merged) the old rows stayed under it and printed as old/duplicate orders with wrong
+    // numbers after the real last order.
+    if(lastRow<1000){
+      const rc=await fetch(baseUrl+`Loading/range(address='AI${lastRow+1}:AQ1000')/clear`,{
+        method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({applyTo:'Contents'})
+      });
+      if(!rc.ok){const e=await rc.text();throw new Error('Loading clear (old rows) failed: '+e);}
+    }
+
     // ── 1b. BB = رقم الـ PO للزبون (مشترك مع شيت tender) - على كل سطر ──
     try{
       const bbOf=window.iatBBFor?window.iatBBFor():(()=>'');
@@ -3537,6 +3548,13 @@ async function tenderSaveToExcel(fromOverride, toOverride){
       body:JSON.stringify({values})
     });
     if(!r1.ok){const e=await r1.text();throw new Error('Tender write failed: '+e);}
+    // Same as Loading: clear the old rows under the last tender order (down to row 1000).
+    if(lastRow<1000){
+      const rc=await fetch(baseUrl+`tender order/range(address='AI${lastRow+1}:AR1000')/clear`,{
+        method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({applyTo:'Contents'})
+      });
+      if(!rc.ok){const e=await rc.text();throw new Error('Tender clear (old rows) failed: '+e);}
+    }
     // BB = رقم الـ PO للزبون (مشترك مع شيت Loading) - على كل سطر
     try{
       const bbOf=window.iatBBFor?window.iatBBFor():(()=>'');
