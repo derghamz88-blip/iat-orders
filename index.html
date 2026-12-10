@@ -6350,16 +6350,23 @@ function parseOrdersFromText(text) {
     const custKeep = r => String(r || '').replace(/\*([^*]*)\*/g, '$1').replace(/@\S+/g, '')
       .replace(/\(\s*(PO|LPO|P\.O\.?)\b[^)]*\)/gi, ' ').replace(/[()[\]]/g, ' ')
       .replace(/\border\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').replace(/\s+/g, ' ').trim();
+    let custStart = 0, pkgNote = '';
     rawL.forEach(({ c: line, n: pn, r: rr }) => {
+      if (currentCust && /^(packaging|packing|package|pack)\b/i.test(line)) {          // "Packaging albalad" = a note on this order, not a customer
+        pkgNote = line;
+        for (let k = custStart; k < results.length; k++) results[k].note = [results[k].note, pkgNote].filter(Boolean).join(' · ');
+        return;
+      }
       if (currentCust && /^order\s*(no\.?\s*)?\d+\s*$/i.test(line)) return;               // "Order 2" line = not an item
       if (/^\d+(\.\d+)?\s*(g|gm|gms|gr|grm|grams?)\s*\)?\s*$/i.test(String(rr).trim())) return; // "250 g )" = rest of a note in brackets
       const parsed = parseLine(line);
       if (parsed && parsed.qty > 0 && currentCust) {
         const product = prodOf(parsed, rr);
-        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
+        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn, pkgNote].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
       } else if (!parsed || isCustomerLine(line) || (!currentCust && !/breast|leg|drum|thigh|wing|liver|heart|gizzard|chicken|bone|minced|neck|skin|kashra|tail|tawook|shawarma|tender/i.test(parsed.prodRaw))) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
         const keep = custKeep(rr);
+        if (custRaw) { custStart = results.length; pkgNote = ''; }
         if (custRaw) currentCust = learnLookup('c', custRaw) || (keep && learnLookup('c', keep)) || rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
       }
     });
