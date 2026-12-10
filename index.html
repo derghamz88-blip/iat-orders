@@ -6008,13 +6008,23 @@ function isGMGBrand(s) {
   return /\b(gmg|géant|geant|aswaaq|aswaak)\b/i.test(s);
 }
 
+// Names typed in WhatsApp often have extra spaces or "order 2" at the end. Those copies
+// sometimes got added to the customer list too ("Union  motor city  order  2"), and then
+// they won over the real name. So: compare without extra spaces / "order N", and pick the
+// clean name from the list.
+const _custOrderRe = /\s*\border\s*(no\.?\s*)?\d+\s*$/i;
+const _custKey = s => String(s||'').replace(/[()]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+const _custClean = c => !/\s{2}/.test(c) && !_custOrderRe.test(c);
 function matchCustomer(raw) {
-  const inp = raw.trim();
-  if (!inp) return inp;
+  const inp0 = String(raw||'').replace(/\s+/g,' ').trim();
+  if (!inp0) return inp0;
+  const inp = inp0.replace(_custOrderRe,'').trim() || inp0;
 
-  // 2. Exact match (case-insensitive)
-  const exact = customers.find(c => c.toLowerCase() === inp.toLowerCase());
-  if (exact) return exact;
+  // 2. Exact match (case-insensitive, extra spaces and "order N" ignored) - clean name first
+  const k = _custKey(inp);
+  const exact = customers.find(c => _custClean(c) && _custKey(c) === k)
+             || customers.find(c => _custKey(c) === k || _custKey(String(c).replace(_custOrderRe,'')) === k);
+  if (exact) return customers.find(c => _custClean(c) && _custKey(c) === _custKey(String(exact).replace(_custOrderRe,''))) || exact;
 
   // 2b. reading rules (file)
   const _rc = rulesCustomer(inp); if (_rc) return _rc;
@@ -6042,7 +6052,8 @@ function matchCustomer(raw) {
 
   // 5. Full-name IDF-weighted comparison against entire list
   let best = null, bestScore = 0, secondScore = 0;
-  customers.forEach(c => {
+  const _pool = customers.filter(_custClean);
+  (_pool.length ? _pool : customers).forEach(c => {
     const s = similarity(inp, c);
     if (s > bestScore) { secondScore = bestScore; bestScore = s; best = c; }
     else if (s > secondScore) secondScore = s;
