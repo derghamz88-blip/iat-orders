@@ -6335,14 +6335,21 @@ function parseOrdersFromText(text) {
     // Plain text: customer then products
     const rawL = text.split(/\n/).map(r => ({ c: cleanLine(r), n: parenNote(r), r })).filter(o => o.c && !skipRe.test(o.c) && !rulesIgnore(o.c));
     let currentCust = '';
+    // the customer line keeps what is inside brackets ("Kaak Al Manara ( wasl branch )"), only the PO is dropped
+    const custKeep = r => String(r || '').replace(/\*([^*]*)\*/g, '$1').replace(/@\S+/g, '')
+      .replace(/\(\s*(PO|LPO|P\.O\.?)\b[^)]*\)/gi, ' ').replace(/[()[\]]/g, ' ')
+      .replace(/\border\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').replace(/\s+/g, ' ').trim();
     rawL.forEach(({ c: line, n: pn, r: rr }) => {
+      if (currentCust && /^order\s*(no\.?\s*)?\d+\s*$/i.test(line)) return;               // "Order 2" line = not an item
+      if (/^\d+(\.\d+)?\s*(g|gm|gms|gr|grm|grams?)\s*\)?\s*$/i.test(String(rr).trim())) return; // "250 g )" = rest of a note in brackets
       const parsed = parseLine(line);
       if (parsed && parsed.qty > 0 && currentCust) {
         const product = prodOf(parsed, rr);
         results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
       } else if (!parsed || isCustomerLine(line) || (!currentCust && !/breast|leg|drum|thigh|wing|liver|heart|gizzard|chicken|bone|minced|neck|skin|kashra|tail|tawook|shawarma|tender/i.test(parsed.prodRaw))) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
-        if (custRaw) currentCust = rulesCustomer(rr) || matchCustomer(custRaw);
+        const keep = custKeep(rr);
+        if (custRaw) currentCust = rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
       }
     });
   }
@@ -8020,8 +8027,24 @@ function sendDriversWhatsAppFromPage(){
   }
 
   // ── FRESH: same result as the app's own "AI Import → Add to Orders", without switching pages ──
+  let curList=[];
+  const ADD_RE=/^\s*\*?\s*(add|addition|add\s*on|extra|plus)\s*[:.\-]?\s*\*?\s*$/i;
+  function addTarget(o){     // "Add / 10 trays liver" -> the customer of the same person's last order in this group
+    const first=String(o.text||'').split('\n').map(l=>l.trim()).find(Boolean)||'';
+    if(!ADD_RE.test(first)||!o.sender) return null;
+    const t=Date.parse(o.sent_at||o.received_at||'')||Date.now();
+    const prev=curList.filter(x=>x&&x!==o&&x.group===o.group&&x.sender===o.sender&&String(x.category||'').toUpperCase()==='FRESH'
+      &&(Date.parse(x.sent_at||x.received_at||'')||0)<t&&t-(Date.parse(x.sent_at||x.received_at||'')||0)<6*3600*1000&&!ADD_RE.test(String(x.text||'').split('\n').map(l=>l.trim()).find(Boolean)||''))
+      .sort((a,b)=>(Date.parse(b.sent_at||b.received_at||'')||0)-(Date.parse(a.sent_at||a.received_at||'')||0))[0];
+    if(!prev) return null;                      // nothing close before it: import as it is (customer "Add")
+    const done=orders.find(x=>x.waId===prev.id);
+    const name=done?done.customer:(String(prev.text||'').split('\n').map(l=>l.trim()).find(Boolean)||'');
+    return String(o.text||'').replace(first,name);
+  }
   function importFresh(o,force){
-    const items=parseOrdersFromText(o.text||'');
+    const addTxt=addTarget(o);
+    const items=parseOrdersFromText(addTxt||o.text||'');
+    if(addTxt) items.forEach(x=>{x.note=['add - check',x.note].filter(Boolean).join(' · ');});
     if(!items.length) throw new Error('no items parsed');
     if(new Set(items.map(x=>x.customer)).size>1) throw new Error('several customers in one message - add by hand');
     if(items.some(x=>!(x.qty>0)||x.qty>1000)) throw new Error('odd quantity - add by hand');
@@ -8048,7 +8071,7 @@ function sendDriversWhatsAppFromPage(){
     if(ci<0) throw new Error('no customer line');
     const custLine=lines[ci].replace(/\btender\b/gi,'').replace(/in vacuum.*/gi,'').replace(/\(\s*\d+.*?\)/g,'').replace(/\([^)]*\)/g,'').trim();
     if(custLine.length<2) throw new Error('no customer name');
-    const cust=matchCustomer(custLine)||custLine;
+    const cust=rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine;
     const out=[];
     for(const line of lines){
       const m=line.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
@@ -8223,6 +8246,7 @@ function sendDriversWhatsAppFromPage(){
         }
       }
 
+      curList=list;
       const pend=list.filter(o=>o&&o.status==='pending'&&o.id&&!ack.imported.includes(o.id)&&!(o.id in ack.failed));
       const why=force?'':busyReason();
       const hd=hdrDate(), todo=[], hdates=new Set();
