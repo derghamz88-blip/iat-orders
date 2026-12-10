@@ -5397,15 +5397,25 @@ let aiCurrentTab='text';
 let aiExtracted=[];
 
 // ── LEARNING MAP (remembers your corrections) ──
+// Shared by every device through OneDrive iat_learn.json (see learnSync) - a fix made on one phone works everywhere.
 let learnMap = LS.get('iat_learn', {c:{}, p:{}}); // {c: {raw: corrected}, p: {raw: corrected}}
+if (!learnMap || typeof learnMap !== 'object') learnMap = {c:{}, p:{}};
+if (!learnMap.c) learnMap.c = {}; if (!learnMap.p) learnMap.p = {};
+const _learnKey = raw => String(raw || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const _learnNorm = m => { const o = {}; Object.keys(m || {}).forEach(k => { const v = m[k]; const n = _learnKey(k); if (n && v) o[n] = v; }); return o; };
+learnMap.c = _learnNorm(learnMap.c); learnMap.p = _learnNorm(learnMap.p);
 function learnSave(type, raw, corrected) {
   if (!raw || !corrected || raw === corrected) return;
-  const key = raw.toLowerCase().trim();
+  const key = _learnKey(raw);
+  if (!key) return;
   learnMap[type][key] = corrected;
   LS.set('iat_learn', learnMap);
+  const pend = LS.get('iat_learn_new', {c:{}, p:{}}); (pend[type] = pend[type] || {})[key] = 1; LS.set('iat_learn_new', pend);
+  try { if (window.__learnSync) window.__learnSync(); } catch (e) {}
 }
 function learnLookup(type, raw) {
-  return learnMap[type][raw.toLowerCase().trim()] || null;
+  const m = learnMap[type] || {};
+  return m[_learnKey(raw)] || m[String(raw || '').toLowerCase().trim()] || null;
 }
 
 
@@ -6019,6 +6029,7 @@ function matchCustomer(raw) {
   const inp0 = String(raw||'').replace(/\s+/g,' ').trim();
   if (!inp0) return inp0;
   const inp = inp0.replace(_custOrderRe,'').trim() || inp0;
+  const _lc = learnLookup('c', inp0) || learnLookup('c', inp); if (_lc) return _lc;   // corrections you made always win
 
   // 2. Exact match (case-insensitive, extra spaces and "order N" ignored) - clean name first
   const k = _custKey(inp);
@@ -6322,7 +6333,7 @@ function parseOrdersFromText(text) {
         .replace(/^\d+[\.\)]\s*/, '')
         .replace(/\s+/g,' ').trim();
       if (!custRaw) return;
-      const customer = rulesCustomer(rawL[0].r) || matchCustomer(custRaw);
+      const customer = learnLookup('c', custRaw) || rulesCustomer(rawL[0].r) || matchCustomer(custRaw);
       for (let i = 1; i < lines.length; i++) {
         const parsed = parseLine(lines[i]);
         if (parsed && parsed.qty > 0) {
@@ -6349,7 +6360,7 @@ function parseOrdersFromText(text) {
       } else if (!parsed || isCustomerLine(line) || (!currentCust && !/breast|leg|drum|thigh|wing|liver|heart|gizzard|chicken|bone|minced|neck|skin|kashra|tail|tawook|shawarma|tender/i.test(parsed.prodRaw))) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
         const keep = custKeep(rr);
-        if (custRaw) currentCust = rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
+        if (custRaw) currentCust = learnLookup('c', custRaw) || (keep && learnLookup('c', keep)) || rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
       }
     });
   }
@@ -8071,7 +8082,7 @@ function sendDriversWhatsAppFromPage(){
     if(ci<0) throw new Error('no customer line');
     const custLine=lines[ci].replace(/\btender\b/gi,'').replace(/in vacuum.*/gi,'').replace(/\(\s*\d+.*?\)/g,'').replace(/\([^)]*\)/g,'').trim();
     if(custLine.length<2) throw new Error('no customer name');
-    const cust=rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine;
+    const cust=learnLookup('c',custLine)||rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine;
     const out=[];
     for(const line of lines){
       const m=line.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
@@ -8135,6 +8146,37 @@ function sendDriversWhatsAppFromPage(){
     });
     return {rules:out,added,errors};
   }
+  // ══ YOUR CORRECTIONS (a name you changed by hand in AI Import / the orders): OneDrive iat_learn.json, shared by every device ══
+  const LEARN_FILE='iat_learn.json';
+  let learnInfo='', learnBusy=false, learnAgain=false, learnT=null;
+  function learnCount(){ return Object.keys(learnMap.c||{}).length+' names, '+Object.keys(learnMap.p||{}).length+' products'; }
+  async function learnSync(){
+    if(learnBusy){ learnAgain=true; return; }
+    learnBusy=true;
+    try{
+      const t=await tok(); if(!t) return;
+      const rem=(await readJSON(LEARN_FILE,t))||{};
+      const pend=LS.get('iat_learn_new',{c:{},p:{}});
+      const out={c:{},p:{}}; let changed=false;
+      for(const k of ['c','p']){
+        const loc=learnMap[k]||{}, r=_learnNorm((rem[k]&&typeof rem[k]==='object')?rem[k]:{}), mine={};
+        Object.keys((pend&&pend[k])||{}).forEach(x=>{ if(loc[x]) mine[x]=loc[x]; });
+        out[k]=Object.assign({},loc,r,mine);       // the file wins, except a fix you just made here; nothing is lost
+        for(const x in out[k]) if(r[x]!==out[k][x]){ changed=true; break; }
+      }
+      if(changed){
+        const res=await fetch(G+LEARN_FILE+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({version:1,updated:new Date().toISOString(),c:out.c,p:out.p},null,1)});
+        if(!res.ok) throw new Error('OneDrive refused ('+res.status+')');
+      }
+      learnMap.c=out.c; learnMap.p=out.p; LS.set('iat_learn',learnMap); LS.set('iat_learn_new',{c:{},p:{}});
+      try{ _idfCache=null; }catch(e){}
+      learnInfo=(changed?'shared to':'loaded from')+' OneDrive '+new Date().toTimeString().slice(0,5);
+      if(rulesOv&&rulesOv.style.display!=='none') refreshRulesUI();
+    }catch(e){ console.warn('learn sync',e); learnInfo='not shared yet: '+(e.message||e); }
+    finally{ learnBusy=false; if(learnAgain){ learnAgain=false; setTimeout(learnSync,1000); } }
+  }
+  window.__learnSync=()=>{ clearTimeout(learnT); learnT=setTimeout(learnSync,1500); };
+  window.__learnShareNow=async()=>{ await learnSync(); toast('✓ Your corrections ('+learnCount()+') are shared with every device','ok'); };
   async function loadRules(quiet){
     try{
       const t=await tok(); if(!t) return;
@@ -8159,6 +8201,7 @@ function sendDriversWhatsAppFromPage(){
     rulesOv.innerHTML='<style>#iatRulesOv textarea{width:100%;box-sizing:border-box;min-height:96px;background:#111a2e;color:#e5e9f5;border:1px solid #33415c;border-radius:10px;padding:10px;font:14px/1.4 monospace}#iatRulesOv button{background:#1b2a4a;color:#cfe3ff;border:1px solid #3b4f7a;border-radius:10px;padding:10px 14px;font:600 13px system-ui;cursor:pointer}#iatRulesOv h4{margin:20px 0 6px;color:#7dd3fc;font-size:13px;letter-spacing:.5px}#iatRulesOv .row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}#iatRulesOv .rule{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;margin:4px 0;background:#101a2d;border:1px solid #243049;border-radius:9px;font:12px/1.4 monospace;word-break:break-word}#iatRulesOv .x{color:#f87171;cursor:pointer;flex-shrink:0;font-size:15px;line-height:1}#iatRulesOv .it{padding:5px 8px;margin:3px 0;background:#101a2d;border-radius:8px;font:12px monospace}</style>'
      +'<div style="display:flex;align-items:center;gap:8px"><b style="font-size:17px;flex:1">⚙ Reading rules</b><button id="rl_close">✕ Close</button></div>'
      +'<div id="rl_status" style="color:#8fa0c0;font-size:12px;margin-top:4px"></div>'
+     +'<div id="rl_learn" style="color:#c8d3ea;font-size:12px;margin-top:6px"></div>'
      +'<h4>1) TEST A MESSAGE</h4><textarea id="rl_test" placeholder="Paste an order message here"></textarea>'
      +'<div class="row"><button id="rl_parse">▶ Parse</button><button id="rl_copy">📋 Copy for Claude</button></div><div id="rl_res"></div>'
      +'<h4>2) PASTE RULES FROM CLAUDE</h4><textarea id="rl_paste" placeholder="Paste here the rules Claude wrote for you"></textarea>'
@@ -8179,6 +8222,7 @@ function sendDriversWhatsAppFromPage(){
   function refreshRulesUI(){
     $r('rl_status').textContent=rulesInfo||'offline copy (open the OneDrive sign-in to sync)';
     $r('rl_count').textContent='('+ruleCount()+')';
+    const lc=$r('rl_learn'); if(lc) lc.innerHTML='✏ Your own corrections (names you fixed by hand): <b>'+learnCount()+'</b> · '+(learnInfo||'not shared yet')+' <button onclick="window.__learnShareNow()" style="margin-left:6px">📤 Share now</button>';
     const rules=normRules(IAT_RULES); let h='';
     RULE_KEYS.forEach(k=>rules[k].forEach((r,i)=>{ h+='<div class="rule"><span class="x" data-k="'+k+'" data-i="'+i+'" title="delete">✕</span><span>'+describeRule(k,r)+'</span></div>'; }));
     $r('rl_list').innerHTML=h||'<div style="color:#8fa0c0">No rules yet. Send Claude the message that was read wrongly, and paste the rules he gives you in box 2.</div>';
@@ -8606,7 +8650,8 @@ function sendDriversWhatsAppFromPage(){
 
   setInterval(()=>poll(false),3000);
   setTimeout(()=>poll(false),2500);
-  setTimeout(()=>loadRules(true),5000); setInterval(()=>loadRules(true),300000);   // reading rules: load now and every 5 minutes
+  setTimeout(()=>loadRules(true),5000); setInterval(()=>loadRules(true),300000);
+  setTimeout(()=>learnSync(),7000); setInterval(()=>learnSync(),300000);   // your name corrections: share now and every 5 minutes   // reading rules: load now and every 5 minutes
   // phones pause pages in the background: import right away when the app comes back to the screen / the network returns
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(()=>poll(false),300); });
   window.addEventListener('focus',()=>setTimeout(()=>poll(false),300));
