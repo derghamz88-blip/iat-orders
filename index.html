@@ -9354,6 +9354,12 @@ const LIVE=(()=>{
   let state='off';           // off | signin | live | offline | saving | error
   const pending=new Map();   // key -> json string waiting to be written
   let flushT=null, refreshT=null, inFlight=0;
+  let applying=false;        // true while data from another device is being put in: those changes are NOT sent back
+  let synced=false;          // false until this device has the newest data from the server (not its old saved copy)
+  // for each key: the server time (ts) of the version this device last had. If the server has a newer one when this
+  // device comes back, a change made here in the meantime was made on old data and must not replace the newer one.
+  const seen=(()=>{ try{ return JSON.parse(localStorage.getItem('iat_live_seen')||'{}')||{}; }catch{ return {}; } })();
+  const see=(k,ts)=>{ if(!ts) return; seen[k]=ts; try{ localStorage.setItem('iat_live_seen',JSON.stringify(seen)); }catch{} };
   const on=()=>localStorage.getItem('iat_live')==='1';
 
   async function load(){
@@ -9387,7 +9393,8 @@ const LIVE=(()=>{
   }
 
   // ── apply a value that came from another phone ──
-  function apply(k,val){
+  function apply(k,val){ applying=true; try{ apply0(k,val); } finally { applying=false; } }
+  function apply0(k,val){
     try{localStorage.setItem(k,JSON.stringify(val));}catch{}
     switch(k){
       case 'iat_orders': orders=val||[]; break;
@@ -9433,20 +9440,22 @@ const LIVE=(()=>{
 
   // ── local change → Firestore ──
   function local(k){
-    if(!on()||!KSET.has(k)||!user) return;
+    if(!on()||!KSET.has(k)||!user||applying) return;   // a fix made on data that came in (e.g. new customer names) stays on this device only
     pending.set(k,localStorage.getItem(k));
     clearTimeout(flushT); flushT=setTimeout(flush,350);
   }
   async function flush(){
     clearTimeout(flushT); flushT=null;
     if(!db||!user||!pending.size) return;
+    if(!synced) return;      // not up to date yet: wait, so old data on this device can't replace the newest data
     const {fs}=fb; const items=[...pending.entries()]; pending.clear();
     paint('saving');
     for(const [k,v] of items){
       if(v&&v.length>900000){ toast('⚠ Live: "'+k+'" is too big to sync','err'); continue; }
       inFlight++;
-      fs.setDoc(fs.doc(db,COL,k),{v:v==null?'null':v,ts:Date.now(),by:dev})
-        .then(()=>{ if(--inFlight===0) paint(navigator.onLine?'live':'offline'); })
+      const ts=Date.now();
+      fs.setDoc(fs.doc(db,COL,k),{v:v==null?'null':v,ts,by:dev})
+        .then(()=>{ see(k,ts); if(--inFlight===0) paint(navigator.onLine?'live':'offline'); })
         .catch(e=>{ inFlight--; console.warn('live write',k,e); paint('error'); toast('Live save failed: '+(e.code||e.message),'err'); });
     }
     if(!navigator.onLine) paint('offline');
@@ -9456,12 +9465,29 @@ const LIVE=(()=>{
   async function listen(){
     const {fs}=fb;
     if(unsub) unsub();
-    unsub=fs.onSnapshot(fs.collection(db,COL),{includeMetadataChanges:false},snap=>{
+    synced=false;
+    unsub=fs.onSnapshot(fs.collection(db,COL),{includeMetadataChanges:true},snap=>{
+      // The first answer can come from this device's own saved copy (maybe from yesterday). Use only data from the server.
+      if(snap.metadata.fromCache){ if(!inFlight) paint(navigator.onLine?state:'offline'); return; }
       let changed=false;
+      if(!synced){
+        synced=true;
+        // changes made here before the newest data arrived were made on old data: the server wins
+        const lost=[...pending.keys()].filter(k=>snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
+        lost.forEach(k=>pending.delete(k));
+        if(lost.length) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
+        snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)) return; see(k,d.data().ts); const raw=d.data().v; if(raw===localStorage.getItem(k)) return;
+          let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
+        if(changed) refresh();
+        if(pending.size) flush();
+        if(!inFlight) paint('live');
+        return;
+      }
       snap.docChanges().forEach(ch=>{
         if(ch.type==='removed') return;
         const d=ch.doc; const k=d.id;
         if(!KSET.has(k)||d.metadata.hasPendingWrites||pending.has(k)) return;
+        see(k,d.data().ts);
         const raw=d.data().v;
         if(raw===localStorage.getItem(k)) return;
         let val; try{val=JSON.parse(raw);}catch{return;}
@@ -9518,6 +9544,7 @@ const LIVE=(()=>{
         confDlg('Live is empty. Start Live with the data on THIS phone? (orders, customers, products, drivers...)',async()=>{
           localStorage.setItem('iat_live','1');
           KEYS.forEach(k=>{ const v=localStorage.getItem(k); if(v!=null) pending.set(k,v); });
+          synced=true;   // Live is empty: this device's data is the newest
           await flush(); localStorage.removeItem('iat_dirty');
           listen(); paint('live'); toast('⚡ Live is ON - other phones can join now','ok');
         });
