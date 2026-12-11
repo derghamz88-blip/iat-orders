@@ -25,7 +25,7 @@
   const r=b.ranges||{};
   const DATA={iat_orders:b.orders,iat_to:b.tenderOrders,iat_c:b.customers,iat_p:b.products,iat_d:b.drivers,
     iat_tp:b.tenderProds,iat_freq:b.freq,iat_pg:b.priceGroups,iat_cg:b.custGroups,iat_inv:b.invoices,
-    iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
+    iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_drvmap:b.drvMap||{},iat_drvmap_seeded:true,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
   Object.keys(DATA).forEach(k=>{ const v=DATA[k]; if(v===undefined||v===null) mem.delete(k); else mem.set(k,JSON.stringify(v)); });
   const own=(s,k)=>s===ls&&typeof k==='string'&&k.indexOf('iat_')===0;
   P.getItem=function(k){ if(own(this,k)) return mem.has(k)?mem.get(k):null; return rg.call(this,k); };
@@ -784,6 +784,7 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
         <option value="__none__">❌ No Driver</option>
       </select>
       <button class="btn btn-ghost btn-sm" id="drvViewBtn" onclick="toggleDrvView()" style="font-size:.68rem;padding:4px 8px">🗂 Board</button>
+      <button class="btn btn-ghost btn-sm" onclick="fillUsualDrivers()" title="Put every order without a driver with the driver who usually takes that customer" style="font-size:.68rem;padding:4px 8px;color:var(--amber)">💡 Usual</button>
       <button class="btn btn-purple btn-sm" onclick="printDriversPDF()" style="padding:4px 8px">⬇ PDF</button>
       <button class="btn btn-green btn-sm" onclick="sendDriversWhatsApp()" style="padding:4px 8px">📤 WA</button>
     </div>
@@ -1364,7 +1365,7 @@ const DC=["Aswaaq – (JVC)","Aswaaq – Al Mizhar","Aswaaq – Al Quoz","Aswaaq
 const DP=["Chicken","Liver","Liver 500","Breast","Breast 500","Whole Legs","Whole Legs 500","Thigh","Thigh 500","Drum","Drum 500","Wings","Wings 500","BREAST WITH BONE","Chicken BLW Wings","Thigh BL-SL","Thigh BL-SO","Thigh SL","Whole legs BL-SL","Whole legs BL-SO","Whole legs SL","Thigh BL-SL 500","Thigh BL-SO 500","Thigh SL 500","Whole legs BL-SL 500","Whole legs BL-SO 500","Whole legs SL 500","Heart","Heart 500","Gizzard","Gizzard 500","Whole Chicken Frozen","Whole Legs 500 FF","Breast Frozen","Thigh 500 FF","Tail","Drum 500 FF","Minced","Wings 500 FF","Bone","Kashra","Neck","Skin","Mix Chicken","DRUM SL 500"];
 const SIZES=["800","900","1000","1100","1200","1300","1400","1500"];
 const isCHK=p=>['Chicken','Chicken BLW Wings','Whole Chicken Frozen'].includes(p);
-const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to']);
+const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_drvmap']);
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));if(_SYNC_KEYS.has(k)&&typeof markDirty==='function')markDirty();}catch{}}};
 
 let customers=LS.get('iat_c',DC);
@@ -1549,6 +1550,7 @@ function custRenameApply(){
     const a = _renList(customers); if (a.changed) { customers = a.list; _lsQuiet('iat_c', customers); }
     if (Array.isArray(customers) && customers.some(_isRemovedCust)) { customers = customers.filter(c => !_isRemovedCust(c)); _lsQuiet('iat_c', customers); }
     if (_renRows(orders)) _lsQuiet('iat_orders', orders);
+    try { _drvMapRenameCust(); } catch(e) {}
     if (_renRows(tenderOrders)) _lsQuiet('iat_to', tenderOrders);
     const g = _renKeys(custGroups, false); if (g.changed) { custGroups = g.obj; _lsQuiet('iat_cg', custGroups); }
     try { const d = _renKeys(_dispatched, true); if (d.changed) { _dispatched = d.obj; _lsQuiet('iat_dispatch', _dispatched); } } catch(e) {}
@@ -1586,6 +1588,7 @@ function buildBackupObj(){
     invoices,
     dispatch: LS.get('iat_dispatch',{}),
     driverOrder: LS.get('iat_waorder',null), // توزيع وترتيب السائقين (WA Send)
+    drvMap: LS.get('iat_drvmap',{}),         // driver of each customer per day (kept when new orders come)
     ranges:{
       pfrom: LS.get('iat_pfrom','1'),
       pto:   LS.get('iat_pto','100'),
@@ -1710,6 +1713,7 @@ async function autoSyncLoad(){
     if(backup.invoices)    { invoices=backup.invoices;       LS.set('iat_inv',invoices); }
     if(backup.dispatch)    { LS.set('iat_dispatch',backup.dispatch); }
     if(backup.driverOrder) { LS.set('iat_waorder',backup.driverOrder); }
+    if(backup.drvMap)      { _lsQuiet('iat_drvmap',drvMapMerge(_drvMapGet(),backup.drvMap)); }
     custRenameApply();
     if(backup.ranges){
       const r=backup.ranges;
@@ -1803,6 +1807,7 @@ async function loadAppFromOneDrive(){
       if(backup.invoices)    { invoices=backup.invoices;    LS.set('iat_inv',invoices); }
       if(backup.dispatch)    { _dispatched=backup.dispatch; LS.set('iat_dispatch',_dispatched); }
       if(backup.driverOrder) { LS.set('iat_waorder',backup.driverOrder); }
+      if(backup.drvMap)      { _lsQuiet('iat_drvmap',drvMapMerge(_drvMapGet(),backup.drvMap)); }
       custRenameApply();
       if(backup.ranges){
         const r=backup.ranges;
@@ -1876,6 +1881,7 @@ function updateUndoButtons(){
 
 function saveOrders(){
   pushUndo();
+  try{ applyDrvMap(); }catch(e){}
   LS.set('iat_orders',orders);
   if(typeof markDirty==='function')markDirty();
   if(document.getElementById('pg-combined-qty')?.classList.contains('on'))renderCombinedQtyPage();
@@ -1941,6 +1947,7 @@ function _drvRename(from,to){
   let n=0;
   orders.forEach(o=>{if(o.driver===from){o.driver=to;n++;}});
   tenderOrders.forEach(o=>{if(o.driver===from){o.driver=to;n++;}});
+  _drvMapRename(from,to);
   if(n){saveOrders();saveTenderOrders();}
   const wa=LS.get('iat_waorder',null);
   if(Array.isArray(wa)&&wa.some(e=>e&&e[0]===from)){
@@ -3974,6 +3981,162 @@ function savePE(i){const v=document.getElementById('psi'+i).querySelector('input
 function delPI(i){confDlg(`Delete "${products[i]}"?`,()=>{products.splice(i,1);LS.set('iat_p',products);renderSettP();toast('Deleted','ok');});}
 function addProd(){const v=document.getElementById('addPI').value.trim();if(!v)return;if(products.includes(v)){toast('Exists','err');return;}products.push(v);LS.set('iat_p',products);renderSettP();document.getElementById('addPI').value='';toast('✓ Added','ok');}
 
+// ══ DRIVER ASSIGNMENTS KEPT (2026-12-11) ══════════════════════════════════
+// Before: the driver was only a field on each order row, and the whole orders list is ONE shared value in Live.
+// When a new WhatsApp order came in on the device that runs the orders while you were assigning drivers on another
+// device, one of the two full lists replaced the other, and the drivers you had just put were lost.
+// Now every assignment is ALSO kept on its own: iat_drvmap = { 'YYYY-MM-DD' (order date on top): { customer: {d:driver, t:time} } }.
+// It is shared in Live, merged entry by entry (the newest change of each customer wins), and put back on the orders
+// whenever orders arrive, so a new order, a re-import or a list coming from another device can't undo it.
+// A customer's new order on the same day goes to the same driver by itself.
+// Assigning a driver writes only this map (not the whole orders list), so it can't remove an order that just came in.
+const DRVMAP_KEY='iat_drvmap', DRVMAP_DAYS=14;
+function _drvDay(){ const el=document.getElementById('orderDate'); return (el&&el.value)||LS.get('iat_date',null)||todayStr(); }
+function _drvMapGet(){ const m=LS.get(DRVMAP_KEY,{}); return (m&&typeof m==='object'&&!Array.isArray(m))?m:{}; }
+function _drvMapPrune(m){ const days=Object.keys(m).sort(); while(days.length>DRVMAP_DAYS){ delete m[days.shift()]; } return m; }
+function _drvEntryWins(a,b){               // true = a is newer than b (same time: the name that is in today's drivers list)
+  if(!b) return !!a; if(!a) return false;
+  if((a.t||0)!==(b.t||0)) return (a.t||0)>(b.t||0);
+  const inA=!a.d||drivers.includes(a.d), inB=!b.d||drivers.includes(b.d);
+  if(inA!==inB) return inA;
+  return String(a.d||'')>String(b.d||'');
+}
+function drvMapMerge(x,y){
+  const out={};
+  [x||{},y||{}].forEach(src=>Object.keys(src).forEach(day=>{
+    const s=src[day]; if(!s||typeof s!=='object') return;
+    const o=out[day]||(out[day]={});
+    Object.keys(s).forEach(c=>{ const e=s[c]; if(e&&typeof e==='object'&&_drvEntryWins(e,o[c])) o[c]={d:String(e.d||''),t:e.t||0}; });
+  }));
+  return _drvMapPrune(out);
+}
+// put the saved assignments on the orders of the current day (this device only, never sent by itself)
+function applyDrvMap(){
+  try{
+    const m=_drvMapGet();
+    if(!LS.get('iat_drvmap_seeded',false)){         // first run: keep the drivers already on the orders
+      LS.set('iat_drvmap_seeded',true);
+      const day=_drvDay(), d=m[day]||(m[day]={}); let add=false;
+      orders.forEach(o=>{ if(o&&o.customer&&o.driver&&!d[o.customer]){ d[o.customer]={d:o.driver,t:1}; add=true; } });
+      if(add) LS.set(DRVMAP_KEY,_drvMapPrune(m));
+    }
+    const day=m[_drvDay()]; if(!day) return false;
+    let ch=false;
+    orders.forEach(o=>{ if(!o||!o.customer) return; const e=day[o.customer]; if(e&&(o.driver||'')!==(e.d||'')){ o.driver=e.d||''; ch=true; } });
+    if(ch) _lsQuiet('iat_orders',orders);
+    return ch;
+  }catch(e){ console.warn('applyDrvMap',e); return false; }
+}
+// THE way to put a driver on a customer's orders (board, ⋯ menu, list, WhatsApp text, WA send page)
+function setCustDriver(cust,drv){
+  if(!cust) return;
+  drv=drv||'';
+  const m=_drvMapGet(), day=_drvDay(), d=m[day]||(m[day]={});
+  d[cust]={d:drv,t:Date.now()};
+  LS.set(DRVMAP_KEY,_drvMapPrune(m));               // shared in Live (only this small list)
+  orders.forEach(o=>{ if(o.customer===cust) o.driver=drv; });
+  _lsQuiet('iat_orders',orders);                   // the orders list itself is NOT sent: it can't replace a new order
+}
+// a map that came from another device: merge, never replace
+function drvMapIn(val){
+  const mine=_drvMapGet(), merged=drvMapMerge(mine,val);
+  _lsQuiet(DRVMAP_KEY,merged);
+  applyDrvMap();
+  if(_drvCanon(merged)!==_drvCanon(drvMapMerge({},val))) setTimeout(()=>{ try{ if(JSON.stringify(_drvMapGet())===JSON.stringify(merged)) LS.set(DRVMAP_KEY,merged); }catch(e){} },800);   // this device had newer ones: send the merged list back
+}
+function _drvCanon(m){ return JSON.stringify(Object.keys(m||{}).sort().map(d=>[d,Object.keys(m[d]||{}).sort().map(c=>[c,m[d][c].d,m[d][c].t])])); }
+function _drvMapRename(from,to){                     // a driver renamed in the Odoo app
+  const m=_drvMapGet(); let ch=false;
+  Object.values(m).forEach(day=>Object.values(day||{}).forEach(e=>{ if(e&&e.d===from){ e.d=to; ch=true; } }));
+  if(ch) _lsQuiet(DRVMAP_KEY,m);
+}
+function _drvMapRenameCust(){                        // customer renamed (Odoo names): keep his driver
+  const m=_drvMapGet(); let ch=false;
+  Object.keys(m).forEach(day=>{ const d=m[day]||{}; Object.keys(d).forEach(c=>{ const n=_renC(c); if(n!==c){ if(!d[n]||_drvEntryWins(d[c],d[n])) d[n]=d[c]; delete d[c]; ch=true; } }); });
+  if(ch) _lsQuiet(DRVMAP_KEY,m);
+}
+
+// ══ USUAL DRIVER SUGGESTIONS ══
+// From the archive (OneDrive IAT_archive/): for each day, the newest snapshot that has drivers on its orders.
+// Per customer: on how many days each driver took him. Read on this device once a day (in the background),
+// kept here in iat_drvhist (last 45 days). Only drivers in today's list are suggested.
+const DRVHIST={
+  KEY:'iat_drvhist', DAYS:45, busy:false, tried:0, _ix:null, _ixOf:'',
+  get(){ const h=LS.get(this.KEY,null); return (h&&h.days)?h:{built:'',days:{}}; },
+  index(){                                   // customer (today's name, lower case) -> {tot: days seen, cnt: {driver: days}}
+    const raw=localStorage.getItem(this.KEY)||'';
+    if(this._ix&&this._ixOf===raw) return this._ix;
+    const ix=new Map(), h=this.get();
+    Object.values(h.days).forEach(day=>{
+      const done=new Set();
+      Object.keys(day||{}).forEach(c=>{
+        const k=String(_renC(c)).toLowerCase().trim(), dv=day[c];
+        if(!dv||done.has(k)) return; done.add(k);
+        const e=ix.get(k)||{tot:0,cnt:{}}; e.tot++; e.cnt[dv]=(e.cnt[dv]||0)+1; ix.set(k,e);
+      });
+    });
+    this._ix=ix; this._ixOf=raw; return ix;
+  },
+  stats(cust){
+    const e=this.index().get(String(cust||'').toLowerCase().trim())||{tot:0,cnt:{}};
+    const tot=e.tot, cnt=e.cnt;
+    const list=Object.entries(cnt).filter(([d])=>drivers.includes(d)).map(([d,n])=>({d,n})).sort((a,b)=>b.n-a.n);
+    return {tot,list};
+  },
+  top(cust){ const s=this.stats(cust); return s.list.length?{d:s.list[0].d,n:s.list[0].n,tot:s.tot}:null; },
+  async build(force){
+    if(this.busy||window.IAT_ARCHIVE) return;
+    const h=this.get(), today=todayStr();
+    if(!force&&h.built===today) return;
+    if(!force&&Date.now()-this.tried<600000) return;   // not signed in / offline: try again in 10 min
+    this.tried=Date.now();
+    this.busy=true;
+    try{
+      let t; try{ t=await getODTokenSilent(); }catch(e){ return; }
+      const G='https://graph.microsoft.com/v1.0/me/drive/root:/IAT_archive';
+      let url=G+':/children?$select=name&$top=500', names=[];
+      while(url){ const r=await fetch(url,{headers:{Authorization:'Bearer '+t}}); if(!r.ok) return; const j=await r.json(); names=names.concat((j.value||[]).map(f=>f.name)); url=j['@odata.nextLink']||null; }
+      const byDate={};
+      names.filter(n=>/^\d{4}-\d{2}-\d{2}_.*\.json$/i.test(n)).sort().reverse().forEach(n=>{ const d=n.slice(0,10); (byDate[d]=byDate[d]||[]).push(n); });
+      const dates=Object.keys(byDate).sort().reverse().slice(0,this.DAYS);
+      const yest=new Date(Date.now()-864e5).toISOString().slice(0,10);
+      const days={};
+      for(const d of dates){
+        if(h.days[d]&&d<yest){ days[d]=h.days[d]; continue; }      // old days don't change: keep what was read
+        for(const n of byDate[d].slice(0,4)){
+          try{
+            const r=await fetch(G+'/'+encodeURIComponent(n)+':/content',{headers:{Authorization:'Bearer '+t}});
+            if(!r.ok) continue;
+            const b=await r.json(), m={};
+            (b.orders||[]).forEach(o=>{ if(o&&o.customer&&o.driver&&!o.isTender&&!(o.customer in m)) m[o.customer]=o.driver; });
+            if(Object.keys(m).length){ days[d]=m; break; }
+          }catch(e){}
+        }
+      }
+      LS.set(this.KEY,{built:today,days});
+      try{ if((document.querySelector('.page.on')||{}).id==='pg-drivers'){ if(drvBoardView) renderDrvBoard(); else renderDriversPage(); } }catch(e){}
+    }catch(e){ console.warn('drvhist',e); }
+    finally{ this.busy=false; }
+  }
+};
+function drvHintHtml(cust,cur,small){
+  const s=DRVHIST.top(cust); if(!s||s.d===cur) return '';
+  return `<button onclick="event.stopPropagation();setCustDriver('${esc(cust)}','${esc(s.d)}');drvRerender();toast('✓ → ${esc(s.d)}','ok')" ontouchstart="event.stopPropagation()" title="usually ${esc2(s.d)}: ${s.n} of ${s.tot} days"
+    style="margin-top:4px;background:rgba(245,158,11,.12);border:1px dashed var(--amber);border-radius:5px;color:var(--amber);font-size:${small?'.62rem':'.68rem'};font-weight:800;cursor:pointer;padding:2px 6px;line-height:1.3">💡 ${s.d} <span style="opacity:.75">${s.n}/${s.tot}</span></button>`;
+}
+function drvRerender(){ try{ syncWAFromOrders(); }catch(e){} if(drvBoardView) renderDrvBoard(); else renderDriversPage(); }
+function fillUsualDrivers(){
+  applyDrvMap();
+  const seen=new Set(), todo=[];
+  [...orders].sort((a,b)=>(a.num||0)-(b.num||0)).forEach(o=>{ if(!o.customer||seen.has(o.customer)) return; seen.add(o.customer); if(!o.driver){ const s=DRVHIST.top(o.customer); if(s) todo.push([o.customer,s.d]); } });
+  if(!todo.length){ toast(DRVHIST.get().built?'💡 Nothing to fill: every order has a driver or no history':'💡 Reading the history… try again in a moment','ok'); DRVHIST.build(); return; }
+  confDlg(`💡 Put ${todo.length} orders without a driver with their usual driver?\n(orders that already have a driver are not touched)`,()=>{
+    todo.forEach(([c,d])=>setCustDriver(c,d));
+    drvRerender(); toast(`✓ ${todo.length} orders → usual driver`,'ok');
+  });
+}
+setTimeout(()=>{ try{ applyDrvMap(); }catch(e){} },0);
+
 // ── DRIVERS PAGE ──
 let drvBoardView=false;
 function toggleDrvView(){
@@ -3986,6 +4149,7 @@ function toggleDrvView(){
 }
 
 function renderDrvBoard(){
+  applyDrvMap(); DRVHIST.build();
   const board=document.getElementById('drvBoard');
   const cols=['', ...drivers];
   // Unique customers sorted by num
@@ -4023,6 +4187,7 @@ function renderDrvBoard(){
               <div style="flex:1;min-width:0">
                 <div class="card-num">#${info.num}</div>
                 <div class="card-cust">${cust}</div>
+                ${drv===''?drvHintHtml(cust,drv,true):''}
               </div>
               <button onclick="event.stopPropagation();openOrderMenu('${esc(cust)}','${esc(drv)}')"
                 ontouchstart="event.stopPropagation()"
@@ -4051,8 +4216,7 @@ function drvDrop(e,drv){
   if(!_dragCust)return;
   // فلتان على جسم العمود (مو على كرت) = نقل لآخر قائمة هالسائق
   const changed = orders.some(o=>o.customer===_dragCust && (o.driver||'')!==drv);
-  orders.forEach(o=>{if(o.customer===_dragCust)o.driver=drv;});
-  saveOrders();
+  setCustDriver(_dragCust,drv);
   syncWAFromOrders();
   // ضع المسحوب بآخر ترتيب السائق
   const list=_waOrder.get(drv);
@@ -4072,8 +4236,7 @@ function drvDropOnCard(e,drv,targetCust){
   if(!_dragCust||_dragCust===targetCust){_dragCust=null;return;}
 
   // غيّر سائق المسحوب لهالعمود
-  orders.forEach(o=>{if(o.customer===_dragCust)o.driver=drv;});
-  saveOrders();
+  setCustDriver(_dragCust,drv);
   syncWAFromOrders();
 
   // رتّبه مكان الكرت الهدف
@@ -4122,8 +4285,7 @@ function drvTouchEnd(e){
 
   if(colBody){
     const finalDrv=colBody.dataset.drv||'';
-    orders.forEach(o=>{if(o.customer===_touchCust)o.driver=finalDrv;});
-    saveOrders();
+    setCustDriver(_touchCust,finalDrv);
     syncWAFromOrders();
     const list=_waOrder.get(finalDrv);
     if(list){
@@ -4159,10 +4321,12 @@ function openOrderMenu(cust, curDrv){
   // 1) اختيار السائق
   html += `<div style="padding:12px 16px;border-bottom:1px solid var(--b1)">
     <div style="font-size:.72rem;color:var(--muted);margin-bottom:8px;font-weight:700">🚗 اختر السائق</div>
+    ${(()=>{const s=DRVHIST.stats(cust);return s.list.length?`<div style="font-size:.72rem;color:var(--amber);margin:-2px 0 8px;font-weight:700">💡 بالعادة: ${s.list.slice(0,3).map(x=>`${x.d} ${x.n}/${s.tot} يوم`).join(' · ')}</div>`:'';})()}
     <div style="display:flex;flex-wrap:wrap;gap:6px">`;
+  const _usual=(DRVHIST.top(cust)||{}).d;
   allDrvs.forEach(d=>{
     const on = d===curDrv;
-    const label = d||'❓ بدون';
+    const label = (d||'❓ بدون')+(d&&d===_usual?' 💡':'');
     html += `<button onclick="assignOrderDriver('${esc(cust)}','${esc(d)}')"
       style="padding:8px 12px;border-radius:8px;font-size:.78rem;font-weight:700;cursor:pointer;border:1.5px solid ${on?'var(--teal)':'var(--b2)'};background:${on?'rgba(20,184,166,.15)':'var(--s2)'};color:${on?'var(--teal)':'var(--txt)'}">${label}${on?' ✓':''}</button>`;
   });
@@ -4215,6 +4379,7 @@ let _omCurDrv=null,_omCust=null;
 
 // بناء _waOrder من الأوردرات مع الحفاظ على الترتيب المحفوظ
 function syncWAFromOrders(){
+  applyDrvMap();
   const saved=LS.get('iat_waorder',null);
   const savedMap = saved&&Array.isArray(saved) ? new Map(saved) : new Map();
   const fresh=new Map();
@@ -4246,8 +4411,7 @@ function syncWAFromOrders(){
 }
 
 function assignOrderDriver(cust, newDrv){
-  orders.forEach(o=>{if(o.customer===cust)o.driver=newDrv;});
-  saveOrders();
+  setCustDriver(cust,newDrv);
   syncWAFromOrders();
   toast(`✓ → ${newDrv||'بدون سائق'}`,'ok');
   openOrderMenu(cust, newDrv); // أعد فتح المنيو محدّث
@@ -4280,6 +4444,7 @@ function omDrop(e,i){
 function omDragEnd(e){e.currentTarget.style.opacity='1';_omDragIdx=null;}
 
 function renderDriversPage(){
+  applyDrvMap(); DRVHIST.build();
   // Update filter dropdown with drivers
   const sel=document.getElementById('drvFilter');
   if(sel){
@@ -4319,7 +4484,7 @@ function renderDriversPage(){
     <div style="background:var(--s2);border:1.5px solid var(--b1);border-radius:var(--r);padding:10px 13px;display:flex;align-items:center;gap:10px">
       <span style="font-family:var(--mono);font-size:.75rem;color:var(--amber);min-width:28px;text-align:center;font-weight:800">${g.num||'—'}</span>
       <span style="flex:1;font-size:.83rem;font-weight:700;color:var(--txt)">👤 ${g.cust}</span>
-      ${g.driver?`<span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:700;flex-shrink:0">🚗${g.driver}</span>`:''}
+      ${g.driver?`<span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:700;flex-shrink:0">🚗${g.driver}</span>`:drvHintHtml(g.cust,'',false).replace('margin-top:4px;','flex-shrink:0;')}
       <select style="background:var(--s3);border:1.5px solid var(--b2);border-radius:7px;padding:5px 8px;color:var(--txt);font-family:var(--sans);font-size:.75rem;outline:none;max-width:130px" onchange="assignDriver('${esc(g.date)}','${esc(g.cust)}',this.value)">
         <option value="">No driver</option>
         ${drivers.map(d=>`<option value="${esc2(d)}"${g.driver===d?' selected':''}>${d}</option>`).join('')}
@@ -4356,7 +4521,7 @@ function sendDriversWhatsApp(){
 }
 
 function assignDriver(date,cust,driver){
-  orders.forEach(o=>{if((o.date||'—')===date&&o.customer===cust)o.driver=driver;});
+  setCustDriver(cust,driver);
   renderDriversPage();
   toast('✓ Driver assigned','ok');
 }
@@ -7187,12 +7352,12 @@ function parseDriverAssignment(){
   assignments.forEach(a=>{
     if(a.ordersFound>0){
       orders.forEach(o=>{
-        if(o.customer===a.customer){o.driver=a.driver;applied++;}
+        if(o.customer===a.customer){applied++;}
       });
+      setCustDriver(a.customer,a.driver);
     }
   });
 
-  saveOrders();
 
   // عرض النتيجة
   const byDriver=new Map();
@@ -7828,11 +7993,7 @@ function changeWADriver(oldDrv, idx, newDrv){
   if(!_waOrder.has(newDrv)) _waOrder.set(newDrv,[]);
   _waOrder.get(newDrv).push(item);
   // حدّث orders في التطبيق
-  orders.forEach(o=>{
-    if(o.customer===item.customer&&String(o.num||'')==String(item.num).replace('T',''))
-      o.driver=newDrv;
-  });
-  saveOrders();
+  setCustDriver(item.customer,newDrv);   // the board and the map keep one driver per customer
   saveWAOrder();
   renderWASend();
 }
@@ -9418,7 +9579,7 @@ document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} })
 const LIVE=(()=>{
   const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
   const V='10.12.0', COL='iat';
-  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date'];
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap'];
   const KSET=new Set(KEYS);
   const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
   let fb=null, db=null, auth=null, unsub=null, user=null;
@@ -9466,6 +9627,7 @@ const LIVE=(()=>{
   // ── apply a value that came from another phone ──
   function apply(k,val){ applying=true; try{ apply0(k,val); } finally { applying=false; } }
   function apply0(k,val){
+    if(k==='iat_drvmap'){ try{ drvMapIn(val); }catch(e){ console.warn('drvmap in',e); } return; }   // merged entry by entry, never replaced
     try{localStorage.setItem(k,JSON.stringify(val));}catch{}
     switch(k){
       case 'iat_orders': orders=val||[]; break;
@@ -9482,6 +9644,7 @@ const LIVE=(()=>{
       case 'iat_date': { const el=document.getElementById('orderDate'); if(el&&val&&el.value!==val){ el.value=val; try{ toast('📅 Date changed on another device: '+String(val).split('-').reverse().join('/'),'ok'); }catch{} } break; }   // the header date is the same on all devices
     }
     if(k==='iat_c'||k==='iat_orders'||k==='iat_to'||k==='iat_cg'||k==='iat_dispatch') custRenameApply();   // another device may still send old customer names
+    if(k==='iat_orders'||k==='iat_date') { try{ applyDrvMap(); }catch(e){} }   // orders from another device keep the drivers assigned here
   }
   const call=(f,...a)=>{try{if(typeof window[f]==='function')window[f](...a);}catch(e){console.warn('live refresh',f,e);}};
   function refresh(){
@@ -9546,7 +9709,7 @@ const LIVE=(()=>{
         // changes made here before the newest data arrived were made on old data: the server wins
         const lost=[...pending.keys()].filter(k=>snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
         lost.forEach(k=>pending.delete(k));
-        if(lost.length) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
+        if(lost.some(k=>k!=='iat_drvmap')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
         snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)) return; see(k,d.data().ts); const raw=d.data().v; if(raw===localStorage.getItem(k)) return;
           let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
         if(changed) refresh();
