@@ -1461,7 +1461,14 @@ const CUST_RENAMES = [
   ["ALAM AL TAWFEER Majaz","Alam Al Tawfeer Majaz"],
   ["ALAM AL TAWFEER Taown","Alam Al Tawfeer Taown"],
   ["ALAM AL TAWFEER","Alam Al Tawfeer"],
-  ["Mellows abu Dhabi","Mellows Abu Dhabi"]
+  ["Mellows abu Dhabi","Mellows Abu Dhabi"],
+  // drivers' extra orders (2026-12-11): shown and printed here as "Driver NAME"; not customers in Odoo (truck sales come from the truck loads group)
+  ["HABIBULLAH 1","Driver HABIB"],
+  ["Extra Habib","Driver HABIB"],
+  ["Habib","Driver HABIB"],
+  ["Khalid 2","Driver KHALID"],
+  ["Khalid","Driver KHALID"],
+  ["Khaled","Driver KHALID"]
 ];
 const _renKey = s => String(s||'').replace(/[()]/g,' ').replace(/[–—-]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
 const _renMap = new Map(CUST_RENAMES.map(([o,n]) => [_renKey(o), n]));
@@ -1501,6 +1508,7 @@ const _odooAlias = raw => { const ix = _odooIndex(); return ix ? (ix.alias.get(_
 function _newMark(c){
   const ix = _odooIndex(); if (!ix || !c) return '';
   const b = String(c).replace(/\s+tender$/i, '');
+  if (/^driver\s/i.test(b)) return '';   // a driver's extra order: not a customer in Odoo
   return ix.byKey.has(_renKey(b)) ? '' : ' <span title="Not in Odoo yet (no Reference) - add it in the quotations app with ➕ New customer" style="font-size:.7rem">🆕</span>';
 }
 // New list from Odoo: rename what changed, add customers that are new in Odoo.
