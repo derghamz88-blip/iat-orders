@@ -1522,7 +1522,7 @@ function odooNamesApply(data){
   const ix = _odooIndex(); if (!ix) return;
   custRenameApply();
   const have = new Set(customers.map(c => _renKey(c))); let added = 0;
-  ix.byKey.forEach((name, k) => { if (!have.has(k)) { customers.push(name); have.add(k); added++; } });
+  ix.byKey.forEach((name, k) => { if (!have.has(k) && !_isRemovedCust(name)) { customers.push(name); have.add(k); added++; } });
   DC.filter(n => /^home delivery\b/i.test(n)).forEach(n => { const k = _renKey(n); if (!have.has(k)) { customers.push(n); have.add(k); added++; } });   // home delivery packages stay in the list under their own names
   if (added) { customers.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase())); _lsQuiet('iat_c', customers); }
   try { _custOldCache = null; } catch(e) {}
