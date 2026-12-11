@@ -1461,7 +1461,14 @@ const CUST_RENAMES = [
   ["ALAM AL TAWFEER Majaz","Alam Al Tawfeer Majaz"],
   ["ALAM AL TAWFEER Taown","Alam Al Tawfeer Taown"],
   ["ALAM AL TAWFEER","Alam Al Tawfeer"],
-  ["Mellows abu Dhabi","Mellows Abu Dhabi"]
+  ["Mellows abu Dhabi","Mellows Abu Dhabi"],
+  // drivers' extra orders (2026-12-11): shown and printed here under the driver's name (as in the drivers list); not customers in Odoo (truck sales come from the truck loads group)
+  ["HABIBULLAH 1","HABIB"],
+  ["Extra Habib","HABIB"],
+  ["Habib","HABIB"],
+  ["Khalid 2","KHALID"],
+  ["Khalid","KHALID"],
+  ["Khaled","KHALID"]
 ];
 const _renKey = s => String(s||'').replace(/[()]/g,' ').replace(/[–—-]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
 const _renMap = new Map(CUST_RENAMES.map(([o,n]) => [_renKey(o), n]));
@@ -1498,9 +1505,11 @@ function _renC(name){
 // A spelling of an Odoo customer (names book), written exactly: its Reference.
 const _odooAlias = raw => { const ix = _odooIndex(); return ix ? (ix.alias.get(_renKey(raw)) || null) : null; };
 // Customer not in Odoo yet (no Reference): shown with 🆕 in the orders.
+const _isDriverCust = n => { const k = _renKey(n); if (k === 'habib' || k === 'khalid') return true; try { return (drivers || []).some(d => _renKey(typeof d === 'string' ? d : (d && d.name)) === k); } catch(e) { return false; } };
 function _newMark(c){
   const ix = _odooIndex(); if (!ix || !c) return '';
   const b = String(c).replace(/\s+tender$/i, '');
+  if (_isDriverCust(b)) return '';   // a driver's extra order: not a customer in Odoo
   return ix.byKey.has(_renKey(b)) ? '' : ' <span title="Not in Odoo yet (no Reference) - add it in the quotations app with ➕ New customer" style="font-size:.7rem">🆕</span>';
 }
 // New list from Odoo: rename what changed, add customers that are new in Odoo.
