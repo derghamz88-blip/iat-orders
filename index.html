@@ -8549,6 +8549,58 @@ function sendDriversWhatsAppFromPage(){
     }catch(e){console.warn('WA auto-import',e);paint('err');}
     finally{polling=false;}
   }
+  // ══ 🧾 QUOTATIONS FEED (compare week): what THIS app read from each WhatsApp message, for the quotations app on the laptop ══
+  // The device that runs the orders writes OneDrive iat_odoo_orders/<header date>.json when something changed (at most once a minute).
+  // One entry per WhatsApp message (waId): customer (= Odoo Reference) + its Odoo id, LPO, product lines. Nothing here makes or
+  // changes a quotation: the laptop app only compares it with its own reading and reports the differences.
+  // An order that is no longer in the list stays in the file with gone:true (never written when the list is empty, e.g. after Clear).
+  const FEED_DIR='iat_odoo_orders', FEED_EVERY=60000;
+  let feedSig=LS.get('iat_feed_sig',''), feedAt=0, feedBusy=false;
+  function feedPids(){
+    const m=new Map();
+    try{ (ODOO_C&&Array.isArray(ODOO_C.customers)?ODOO_C.customers:[]).forEach(c=>{ if(c&&c.id&&c.name) m.set(_renKey(c.name),c.id); }); }catch(e){}
+    return m;
+  }
+  function feedBuild(){
+    const pids=feedPids(), msgs=new Map();
+    const put=(r,kind)=>{
+      if(!r||!r.waId) return;
+      let e=msgs.get(r.waId);
+      if(!e){
+        const cust=String(r.customer||'').replace(/\s+tender$/i,'').trim();
+        e={waId:r.waId,msg:String(r.waId).split('|').pop(),kind,num:(kind==='tender'?'T':'')+String(r.num||''),
+           customer:cust,partner_id:pids.get(_renKey(cust))||null,lpo:r.poRef||'',po_key:r.poKey||'',lines:[]};
+        msgs.set(r.waId,e);
+      }
+      e.lines.push({product:String(r.product||''),qty:Number(r.qty)||0,size:String(r.size||''),note:String(r.note||'')});
+    };
+    orders.forEach(r=>{ if(!r.isTender) put(r,'fresh'); });   // "X tender" rows in the Loading list are copies of tenderOrders (no waId)
+    tenderOrders.forEach(r=>put(r,'tender'));
+    return [...msgs.values()];
+  }
+  async function feedTick(force){
+    if(feedBusy||window.IAT_ARCHIVE||!runsHere()) return;
+    const date=hdrDate(); if(!isDate(date)) return;
+    const list=feedBuild(); if(!list.length) return;
+    const sig=date+'|'+JSON.stringify(list);
+    if(sig===feedSig||(!force&&Date.now()-feedAt<FEED_EVERY)) return;
+    feedBusy=true;
+    try{
+      const t=await tok(); if(!t) return;
+      const name=FEED_DIR+'/'+date+'.json';
+      let prev=null; try{ prev=await readJSON(name,t); }catch(e){}
+      const now=new Set(list.map(e=>e.waId)), at=Date.now();
+      const gone=((prev&&Array.isArray(prev.orders))?prev.orders:[]).filter(e=>e&&e.waId&&!now.has(e.waId)).map(e=>Object.assign({},e,{gone:true,gone_at:e.gone_at||at}));
+      const body={date,at,device:DEV,orders:list.concat(gone)};
+      const r=await fetch(G+name+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(!r.ok) throw new Error('feed write '+r.status);
+      feedSig=sig; feedAt=at; LS.set('iat_feed_sig',feedSig);
+    }catch(e){ console.warn('quotations feed',e); }
+    finally{ feedBusy=false; }
+  }
+  window.__iatFeedBuild=feedBuild;
+  setInterval(()=>{ feedTick(false); },15000);
+
   // ══ 🖨 AUTO-PRINT (Save+Print All by itself, X minutes after the first NEW WhatsApp order) ══
   // Fresh: prints from (last printed + 1) to the newest order. Tender: same, separately. Manual Save+Print keeps working exactly as before.
   const AP_KEY='iat_ap_state';
