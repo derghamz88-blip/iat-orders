@@ -1505,7 +1505,8 @@ function _renC(name){
 // A spelling of an Odoo customer (names book), written exactly: its Reference.
 const _odooAlias = raw => { const ix = _odooIndex(); return ix ? (ix.alias.get(_renKey(raw)) || null) : null; };
 // Customer not in Odoo yet (no Reference): shown with 🆕 in the orders.
-const _isDriverCust = n => { const k = _renKey(n); if (k === 'habib' || k === 'khalid') return true; try { return (drivers || []).some(d => _renKey(typeof d === 'string' ? d : (d && d.name)) === k); } catch(e) { return false; } };
+// Home delivery packages (Home delivery Halal / Zabihati N…) are printed under their own name; the quotations app links them to the customer.
+const _isDriverCust = n => { const k = _renKey(n); if (k === 'habib' || k === 'khalid' || /^home delivery\b/.test(k)) return true; try { return (drivers || []).some(d => _renKey(typeof d === 'string' ? d : (d && d.name)) === k); } catch(e) { return false; } };
 function _newMark(c){
   const ix = _odooIndex(); if (!ix || !c) return '';
   const b = String(c).replace(/\s+tender$/i, '');
@@ -1519,6 +1520,7 @@ function odooNamesApply(data){
   custRenameApply();
   const have = new Set(customers.map(c => _renKey(c))); let added = 0;
   ix.byKey.forEach((name, k) => { if (!have.has(k)) { customers.push(name); have.add(k); added++; } });
+  DC.filter(n => /^home delivery\b/i.test(n)).forEach(n => { const k = _renKey(n); if (!have.has(k)) { customers.push(n); have.add(k); added++; } });   // home delivery packages stay in the list under their own names
   if (added) { customers.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase())); _lsQuiet('iat_c', customers); }
   try { _custOldCache = null; } catch(e) {}
 }
