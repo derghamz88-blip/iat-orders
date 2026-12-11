@@ -5403,9 +5403,13 @@ if (!learnMap || typeof learnMap !== 'object') learnMap = {c:{}, p:{}};
 if (!learnMap.c) learnMap.c = {}; if (!learnMap.p) learnMap.p = {};
 const _learnKey = raw => String(raw || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const _learnNorm = m => { const o = {}; Object.keys(m || {}).forEach(k => { const v = m[k]; const n = _learnKey(k); if (n && v) o[n] = v; }); return o; };
-learnMap.c = _learnNorm(learnMap.c); learnMap.p = _learnNorm(learnMap.p);
+// A customer "correction" whose key is really a product line ("4 kg chicken", "1 ctn 1100") or chat junk is never a name: never saved, never used, and removed from iat_learn.json on the next sync.
+const _learnJunkC = k => /^\s*\d|\b(kg|kgs|ctn|ctns|carton|cartons|tray|trays|pcs)\b|^\s*[\[\)]|^\s*pack(aging|ing)?\b/i.test(String(k || ''));
+const _learnDropJunkC = m => { const o = {}; Object.keys(m || {}).forEach(k => { if (!_learnJunkC(k)) o[k] = m[k]; }); return o; };
+learnMap.c = _learnDropJunkC(_learnNorm(learnMap.c)); learnMap.p = _learnNorm(learnMap.p);
 function learnSave(type, raw, corrected) {
   if (!raw || !corrected || raw === corrected) return;
+  if (type === 'c' && _learnJunkC(raw)) return;
   const key = _learnKey(raw);
   if (!key) return;
   learnMap[type][key] = corrected;
@@ -5414,6 +5418,7 @@ function learnSave(type, raw, corrected) {
   try { if (window.__learnSync) window.__learnSync(); } catch (e) {}
 }
 function learnLookup(type, raw) {
+  if (type === 'c' && _learnJunkC(raw)) return null;
   const m = learnMap[type] || {};
   return m[_learnKey(raw)] || m[String(raw || '').toLowerCase().trim()] || null;
 }
@@ -8169,7 +8174,9 @@ function sendDriversWhatsAppFromPage(){
         const loc=learnMap[k]||{}, r=_learnNorm((rem[k]&&typeof rem[k]==='object')?rem[k]:{}), mine={};
         Object.keys((pend&&pend[k])||{}).forEach(x=>{ if(loc[x]) mine[x]=loc[x]; });
         out[k]=Object.assign({},loc,r,mine);       // the file wins, except a fix you just made here; nothing is lost
+        if(k==='c') out[k]=_learnDropJunkC(out[k]); // product lines saved as customer names are dropped everywhere
         for(const x in out[k]) if(r[x]!==out[k][x]){ changed=true; break; }
+        if(Object.keys(r).length!==Object.keys(out[k]).length) changed=true;
       }
       if(changed){
         const res=await fetch(G+LEARN_FILE+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({version:1,updated:new Date().toISOString(),c:out.c,p:out.p},null,1)});
