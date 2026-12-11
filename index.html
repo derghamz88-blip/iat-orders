@@ -1486,7 +1486,7 @@ function _odooIndex(){
 function _renBase(name){
   let s = _renMap.get(_renKey(name)) || name;
   const ix = _odooIndex();
-  if (ix) { const k = _renKey(s); if (ix.byKey.has(k)) return ix.byKey.get(k); const id = ix.was.get(k); if (id && ix.byId.has(id)) return ix.byId.get(id); }
+  if (ix) { const k = _renKey(s); if (ix.byKey.has(k)) return ix.byKey.get(k); const id = ix.was.get(k); if (id && ix.byId.has(id)) return ix.byId.get(id); if (ix.alias.has(k)) return ix.alias.get(k); }   // alias = a spelling of that customer in the names book
   return s;
 }
 function _renC(name){
