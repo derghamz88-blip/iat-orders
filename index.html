@@ -1510,7 +1510,7 @@ function odooNamesApply(data){
   custRenameApply();
   const have = new Set(customers.map(c => _renKey(c))); let added = 0;
   ix.byKey.forEach((name, k) => { if (!have.has(k)) { customers.push(name); have.add(k); added++; } });
-  if (added) { customers.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase())); LS.set('iat_c', customers); }
+  if (added) { customers.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase())); _lsQuiet('iat_c', customers); }
   try { _custOldCache = null; } catch(e) {}
 }
 function _renList(list){
@@ -1527,13 +1527,16 @@ function _renKeys(obj, split){
   return {obj: out, changed};
 }
 // Renames the saved data once on this device, and again whenever another device sends old names.
+// Renames are made the same way on every device, so they are saved on this device only and never sent to
+// Live / OneDrive by themselves (sending could put an old copy of the orders over the newest one).
+const _lsQuiet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} };
 function custRenameApply(){
   try {
-    const a = _renList(customers); if (a.changed) { customers = a.list; LS.set('iat_c', customers); }
-    if (_renRows(orders)) LS.set('iat_orders', orders);
-    if (_renRows(tenderOrders)) LS.set('iat_to', tenderOrders);
-    const g = _renKeys(custGroups, false); if (g.changed) { custGroups = g.obj; LS.set('iat_cg', custGroups); }
-    try { const d = _renKeys(_dispatched, true); if (d.changed) { _dispatched = d.obj; LS.set('iat_dispatch', _dispatched); } } catch(e) {}
+    const a = _renList(customers); if (a.changed) { customers = a.list; _lsQuiet('iat_c', customers); }
+    if (_renRows(orders)) _lsQuiet('iat_orders', orders);
+    if (_renRows(tenderOrders)) _lsQuiet('iat_to', tenderOrders);
+    const g = _renKeys(custGroups, false); if (g.changed) { custGroups = g.obj; _lsQuiet('iat_cg', custGroups); }
+    try { const d = _renKeys(_dispatched, true); if (d.changed) { _dispatched = d.obj; _lsQuiet('iat_dispatch', _dispatched); } } catch(e) {}
     try { _idfCache = null; } catch(e) {}
   } catch(e) { console.warn('custRenameApply', e); }
 }
