@@ -6468,7 +6468,7 @@ function parseLine(line) {
   }
 
   // ✅ "10 whole chicken 1100" بدون كلمة pcs
-  if (/\bwhole\b/i.test(clean) && size) {
+  if (/\bwhole\b/i.test(clean) && size && !/\b(legs?|thighs?|drums?|drumsticks?|breasts?|wings?|liver|gizzards?|hearts?)\b/i.test(clean)) {   // "whole legs 1000" is legs, not chicken
     const countM = clean.match(/^(\d+(?:\.\d+)?)\s/);
     const count  = countM ? parseFloat(countM[1]) : 1;
     const sizeVal= parseInt(size);
