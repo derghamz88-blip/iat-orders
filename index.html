@@ -1465,13 +1465,53 @@ const CUST_RENAMES = [
 ];
 const _renKey = s => String(s||'').replace(/[()]/g,' ').replace(/[–—-]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
 const _renMap = new Map(CUST_RENAMES.map(([o,n]) => [_renKey(o), n]));
+// ── Customer names from Odoo (OneDrive iat_odoo_customers.json, written by the laptop server every 2 min) ──
+// Each customer: Odoo id, name = its Reference, aliases = other spellings, was = References it had before.
+// The Reference in Odoo is the master: a name that is an old Reference of a customer becomes its Reference now.
+let ODOO_C = LS.get('iat_odoo_c', null);
+let _odooIdx = null;
+function _odooIndex(){
+  if (!ODOO_C || !Array.isArray(ODOO_C.customers) || !ODOO_C.customers.length) return null;
+  if (_odooIdx && _odooIdx.src === ODOO_C) return _odooIdx;
+  const byId = new Map(), byKey = new Map(), was = new Map(), alias = new Map();
+  ODOO_C.customers.forEach(c => { if (c && c.id && c.name) { byId.set(c.id, c.name); byKey.set(_renKey(c.name), c.name); } });
+  ODOO_C.customers.forEach(c => {
+    if (!c || !c.id || !c.name) return;
+    (c.was || []).forEach(w => { const k = _renKey(w); if (k && !byKey.has(k) && !was.has(k)) was.set(k, c.id); });
+    (c.aliases || []).forEach(a => { const k = _renKey(a); if (k && !byKey.has(k) && !alias.has(k)) alias.set(k, c.name); });
+  });
+  _odooIdx = {src: ODOO_C, byId, byKey, was, alias};
+  return _odooIdx;
+}
+function _renBase(name){
+  let s = _renMap.get(_renKey(name)) || name;
+  const ix = _odooIndex();
+  if (ix) { const k = _renKey(s); if (ix.byKey.has(k)) return ix.byKey.get(k); const id = ix.was.get(k); if (id && ix.byId.has(id)) return ix.byId.get(id); }
+  return s;
+}
 function _renC(name){
   if (!name || typeof name !== 'string') return name;
-  const k = _renKey(name);
-  if (_renMap.has(k)) return _renMap.get(k);
-  const t = k.match(/^(.*) tender$/);
-  if (t && _renMap.has(t[1])) return _renMap.get(t[1]) + ' tender';
-  return name;
+  const t = name.match(/^(.*?)\s+tender$/i);
+  if (t) { const b = _renBase(t[1]); return b === t[1] ? name : b + ' tender'; }
+  return _renBase(name);
+}
+// A spelling of an Odoo customer (names book), written exactly: its Reference.
+const _odooAlias = raw => { const ix = _odooIndex(); return ix ? (ix.alias.get(_renKey(raw)) || null) : null; };
+// Customer not in Odoo yet (no Reference): shown with 🆕 in the orders.
+function _newMark(c){
+  const ix = _odooIndex(); if (!ix || !c) return '';
+  const b = String(c).replace(/\s+tender$/i, '');
+  return ix.byKey.has(_renKey(b)) ? '' : ' <span title="Not in Odoo yet (no Reference) - add it in the quotations app with ➕ New customer" style="font-size:.7rem">🆕</span>';
+}
+// New list from Odoo: rename what changed, add customers that are new in Odoo.
+function odooNamesApply(data){
+  if (data) { ODOO_C = data; _odooIdx = null; try { localStorage.setItem('iat_odoo_c', JSON.stringify(data)); } catch(e) {} }
+  const ix = _odooIndex(); if (!ix) return;
+  custRenameApply();
+  const have = new Set(customers.map(c => _renKey(c))); let added = 0;
+  ix.byKey.forEach((name, k) => { if (!have.has(k)) { customers.push(name); have.add(k); added++; } });
+  if (added) { customers.sort((a, b) => String(a).toLowerCase().localeCompare(String(b).toLowerCase())); LS.set('iat_c', customers); }
+  try { _custOldCache = null; } catch(e) {}
 }
 function _renList(list){
   if (!Array.isArray(list)) return {list, changed:false};
@@ -2463,7 +2503,7 @@ function renderOrders(){
           </div>
           <input class="cc-num" type="number" min="1" value="${items[0].num||''}" title="Order #" onchange="setGroupNum('${esc(date)}','${esc(c)}',${items[0].num||0},this.value)" onclick="this.select()"/>
           <span style="cursor:pointer;user-select:none;padding:4px 6px;background:var(--b1);border-radius:2px;font-size:.75rem;border:1px solid var(--b2);display:inline-block" onclick="openCustModal('${esc(c)}','${esc(date)}',${items[0].num||0})">
-            ${(()=>{const prevNums=new Set(orders.filter(o=>o.customer===c&&(o.num||0)<(items[0].num||0)).map(o=>o.num));const orderIdx=prevNums.size>0?prevNums.size+1:0;return orderIdx>=2?`👤 ${c} <span style="background:var(--amber);color:#000;border-radius:3px;padding:0 4px;font-size:.65rem;font-weight:800">${orderIdx}</span>`:`👤 ${c}`;})()}
+            ${(()=>{const prevNums=new Set(orders.filter(o=>o.customer===c&&(o.num||0)<(items[0].num||0)).map(o=>o.num));const orderIdx=prevNums.size>0?prevNums.size+1:0;return orderIdx>=2?`👤 ${c}${_newMark(c)} <span style="background:var(--amber);color:#000;border-radius:3px;padding:0 4px;font-size:.65rem;font-weight:800">${orderIdx}</span>`:`👤 ${c}${_newMark(c)}`;})()}
             <br/><span style="font-size:.6rem;color:var(--muted)">✏️ Edit</span>
           </span>
         </span>
@@ -6160,6 +6200,8 @@ let _custOldCache = null;
 function _custWithOld(list){
   if (_custOldCache && _custOldCache.src === list && _custOldCache.n === list.length) return _custOldCache.out;
   const back = new Map(CUST_RENAMES.map(([o, n]) => [n.toLowerCase(), o]));
+  const ix = _odooIndex();
+  if (ix) ODOO_C.customers.forEach(c => { if (c && c.name && c.was && c.was.length && !back.has(c.name.toLowerCase())) back.set(c.name.toLowerCase(), c.was[c.was.length - 1]); });
   const out = list.map(c => { const l = String(c).toLowerCase(), t = l.match(/^(.*) tender$/); return back.get(l) || (t && back.has(t[1]) ? back.get(t[1]) + ' tender' : c); });
   _custOldCache = {src: list, n: list.length, out};
   return out;
@@ -6187,6 +6229,7 @@ function _matchCustomer0(raw) {
 
   // 2b. reading rules (file)
   const _rc = rulesCustomer(inp); if (_rc) return _rc;
+  const _oa = _odooAlias(inp); if (_oa) return _oa;   // a spelling of an Odoo customer (names book)
 
   // 3. Alias map
   for (const [re, val] of CUST_ALIASES) {
@@ -8809,6 +8852,15 @@ function sendDriversWhatsAppFromPage(){
   setInterval(()=>poll(false),3000);
   setTimeout(()=>poll(false),2500);
   setTimeout(()=>loadRules(true),5000); setInterval(()=>loadRules(true),300000);
+  // Customer names from Odoo (Reference), written by the laptop server: same timing as the rules.
+  async function loadOdooNames(){
+    try{
+      const t=await tok(); if(!t) return;
+      const d=await readJSON('iat_odoo_customers.json',t);
+      if(d&&Array.isArray(d.customers)&&d.customers.length&&(!ODOO_C||ODOO_C.at!==d.at)){ odooNamesApply(d); try{ if(typeof renderOrders==='function') renderOrders(); }catch(e){} }
+    }catch(e){ console.warn('odoo names',e); }
+  }
+  setTimeout(loadOdooNames,6000); setInterval(loadOdooNames,300000);
   setTimeout(()=>learnSync(),7000); setInterval(()=>learnSync(),300000);   // your name corrections: share now and every 5 minutes   // reading rules: load now and every 5 minutes
   // phones pause pages in the background: import right away when the app comes back to the screen / the network returns
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(()=>poll(false),300); });
