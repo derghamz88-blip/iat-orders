@@ -6488,6 +6488,7 @@ function matchProduct(raw) {
 
   // Breast variants
   if (/breast\s*(tender|tenderized|stick|sticks)/i.test(r)) return 'Breast';
+  if (/shaw[ae]rma/i.test(r) && !/frozen|breast/i.test(r)) return 'Chicken shawarma';   // shawarma = fresh shawarma unless it says frozen (same rule in the quotations app)
   if (/shish\s*tawook|tawook|shawarma|shawerma/i.test(r)) return 'Breast';
   if (/frozen.*breast|breast.*frozen/i.test(r)) return 'Breast Frozen';
   if (/breast\s*with\s*bone/i.test(r)) return 'BREAST WITH BONE';
