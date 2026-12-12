@@ -1369,7 +1369,18 @@ const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp'
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));if(_SYNC_KEYS.has(k)&&typeof markDirty==='function')markDirty();}catch{}}};
 
 let customers=LS.get('iat_c',DC);
-let products=LS.get('iat_p',DP);
+// Excel product list (DAta) 2026-12-12: the 4 unused FF names were replaced and Frozen shawarma added.
+// Shown with the new names here only (memory): nothing is written, so Live/backups are never pushed by this; the next product edit saves it.
+const PROD_RENAMES={'Whole Legs 500 FF':'Minced 500','Thigh 500 FF':'Chicken shawarma','Drum 500 FF':'Breast shawarma','Wings 500 FF':'Shish tawook'};
+const PROD_ADD=['Minced 500','Chicken shawarma','Breast shawarma','Shish tawook','Frozen shawarma'];
+function _prodFix(list){
+  if(!Array.isArray(list)) return list;
+  const out=[];
+  list.forEach(n=>{ const v=PROD_RENAMES[n]||n; if(!out.includes(v)) out.push(v); });
+  PROD_ADD.forEach(n=>{ if(!out.includes(n)) out.push(n); });
+  return out;
+}
+let products=_prodFix(LS.get('iat_p',DP));
 let freq=LS.get('iat_freq',{});
 let drivers=LS.get('iat_d',[]);
 let priceGroups=LS.get('iat_pg',[]); // [{id,name,prices:{product:price},unit:{product:'kg'|'tray'}}]
@@ -1704,7 +1715,7 @@ async function autoSyncLoad(){
     if(backup.orders)      { orders=backup.orders;           saveOrders(); }
     if(backup.tenderOrders){ tenderOrders=backup.tenderOrders; saveTenderOrders(); }
     if(backup.customers)   { customers=backup.customers;     LS.set('iat_c',customers); }
-    if(backup.products)    { products=backup.products;       LS.set('iat_p',products); }
+    if(backup.products)    { products=_prodFix(backup.products); LS.set('iat_p',products); }
     if(backup.drivers)     { drivers=backup.drivers;         LS.set('iat_d',drivers); }
     if(backup.tenderProds) { tenderProds=backup.tenderProds; LS.set('iat_tp',tenderProds); }
     if(backup.freq)        { freq=backup.freq;               LS.set('iat_f',freq); }
@@ -1798,7 +1809,7 @@ async function loadAppFromOneDrive(){
       if(backup.orders)      { orders=backup.orders;       LS.set('iat_orders',orders); }
       if(backup.tenderOrders){ tenderOrders=backup.tenderOrders; LS.set('iat_to',tenderOrders); }
       if(backup.customers)   { customers=backup.customers;  LS.set('iat_c',customers); }
-      if(backup.products)    { products=backup.products;    LS.set('iat_p',products); }
+      if(backup.products)    { products=_prodFix(backup.products); LS.set('iat_p',products); }
       if(backup.drivers)     { drivers=backup.drivers;      LS.set('iat_d',drivers); }
       if(backup.tenderProds) { tenderProds=backup.tenderProds; LS.set('iat_tp',tenderProds); }
       if(backup.freq)        { freq=backup.freq;            LS.set('iat_freq',freq); }
@@ -6676,7 +6687,10 @@ function isCustomerLine(line) {
   return !hasQty || line.split(/\s+/).length <= 3;
 }
 
-const _lineXNote = raw => /boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '';   // same in the quotations app
+// extra note on a line (same rules in the quotations app):
+// "boneless with wings" -> note "chicken shawarma"; skinless shawarma -> note "skinless" (Odoo FRESH CHICKEN BONELESS SKINLESS; plain shawarma = skin on)
+const _SKINLESS_SHAW = r => /shaw[ae]rma/i.test(r) && !/frozen|breast/i.test(r) && /skin\s*less|without\s*skin|no\s*skin|\bbl[.\-\/\s]?sl\b|b\/l[.\-\s]?s\/l/i.test(r);
+const _lineXNote = raw => { const r = String(raw || ''); return /boneless\s*with\s*wings?/i.test(r) ? 'chicken shawarma' : _SKINLESS_SHAW(r) ? 'skinless' : ''; };
 function parseOrdersFromText(text) {
   text = rulesFix(text);   // reading rules (file)
   const prodOf = (parsed, rawLine) => {
@@ -9700,7 +9714,7 @@ const LIVE=(()=>{
       case 'iat_orders': orders=val||[]; break;
       case 'iat_to': tenderOrders=val||[]; break;
       case 'iat_c': customers=val||[]; break;
-      case 'iat_p': products=val||[]; break;
+      case 'iat_p': products=_prodFix(val||[]); break;
       case 'iat_d': drivers=val||[]; break;
       case 'iat_tp': tenderProds=val||[]; break;
       case 'iat_freq': freq=val||{}; break;
