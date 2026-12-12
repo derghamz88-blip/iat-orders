@@ -5303,7 +5303,7 @@ function mergeTenderToOrders(){
   tenderOrders.forEach(o=>{
     if(!custNums.has(o.customer)){num++;custNums.set(o.customer,num);}
     const custName=(o.customer||'')+' tender';
-    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0});
+    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||''});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
   });
   saveOrders();
   toast(`✓ ${tenderOrders.length} rows added to Orders`,'ok');
@@ -8722,6 +8722,11 @@ function sendDriversWhatsAppFromPage(){
     try{ (ODOO_C&&Array.isArray(ODOO_C.customers)?ODOO_C.customers:[]).forEach(c=>{ if(c&&c.id&&c.name) m.set(_renKey(c.name),c.id); }); }catch(e){}
     return m;
   }
+  // Home delivery packages keep their own names here (Zabihati 1/2/3…, Halal); in Odoo they are billed to Zabehati / Halal
+  function feedHome(cust){
+    const k=_renKey(cust); if(!/^home delivery\b/.test(k)) return null;
+    const pids=feedPids(); return /zab/.test(k)?(pids.get('zabehati')||null):/halal/.test(k)?(pids.get('halal')||null):null;
+  }
   function feedBuild(){
     const pids=feedPids(), msgs=new Map();
     const put=(r,kind)=>{
@@ -8730,13 +8735,16 @@ function sendDriversWhatsAppFromPage(){
       if(!e){
         const cust=String(r.customer||'').replace(/\s+tender$/i,'').trim();
         e={waId:r.waId,msg:String(r.waId).split('|').pop(),kind,num:(kind==='tender'?'T':'')+String(r.num||''),
-           customer:cust,partner_id:pids.get(_renKey(cust))||null,lpo:r.poRef||'',po_key:r.poKey||'',lines:[]};
+           customer:cust,partner_id:pids.get(_renKey(cust))||feedHome(cust),lpo:r.poRef||'',po_key:r.poKey||'',lines:[]};
         msgs.set(r.waId,e);
       }
       e.lines.push({product:String(r.product||''),qty:Number(r.qty)||0,size:String(r.size||''),note:String(r.note||'')});
     };
-    orders.forEach(r=>{ if(!r.isTender) put(r,'fresh'); });   // "X tender" rows in the Loading list are copies of tenderOrders (no waId)
+    orders.forEach(r=>{ if(!r.isTender) put(r,'fresh'); });
     tenderOrders.forEach(r=>put(r,'tender'));
+    // "X tender" rows in the Loading list = tender orders moved there (tenderOrders is then emptied): their message is in twa
+    const seenT=new Set(tenderOrders.map(r=>r.waId).filter(Boolean));
+    orders.forEach(r=>{ if(r.isTender&&r.twa&&!seenT.has(r.twa)) put(Object.assign({},r,{waId:r.twa,num:r.tNum,poRef:r.tpo||'',poKey:''}),'tender'); });
     return [...msgs.values()];
   }
   async function feedTick(force){
