@@ -6488,6 +6488,7 @@ function matchProduct(raw) {
 
   // Breast variants
   if (/breast\s*(tender|tenderized|stick|sticks)/i.test(r)) return 'Breast';
+  if (/shaw[ae]rma/i.test(r) && !/frozen|breast/i.test(r)) return 'Chicken shawarma';   // shawarma = fresh shawarma unless it says frozen (same rule in the quotations app)
   if (/shish\s*tawook|tawook|shawarma|shawerma/i.test(r)) return 'Breast';
   if (/frozen.*breast|breast.*frozen/i.test(r)) return 'Breast Frozen';
   if (/breast\s*with\s*bone/i.test(r)) return 'BREAST WITH BONE';
@@ -6711,7 +6712,7 @@ function parseOrdersFromText(text) {
         .replace(/^\d+[\.\)]\s*/, '')
         .replace(/\s+/g,' ').trim();
       if (!custRaw) return;
-      const customer = learnLookup('c', custRaw) || rulesCustomer(rawL[0].r) || matchCustomer(custRaw);
+      const customer = _odooAlias(custRaw) || learnLookup('c', custRaw) || rulesCustomer(rawL[0].r) || matchCustomer(custRaw);   // names book first: one list for both apps
       for (let i = 1; i < lines.length; i++) {
         const parsed = parseLine(lines[i]);
         if (parsed && parsed.qty > 0) {
@@ -6745,7 +6746,8 @@ function parseOrdersFromText(text) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
         const keep = custKeep(rr);
         if (custRaw) { custStart = results.length; pkgNote = ''; }
-        if (custRaw) currentCust = learnLookup('c', custRaw) || (keep && learnLookup('c', keep)) || rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
+        if (custRaw) currentCust = _odooAlias(custRaw) || (keep && _odooAlias(keep)) || learnLookup('c', custRaw) ||   // names book first: one list for both apps
+           (keep && learnLookup('c', keep)) || rulesCustomer(rr) || (keep && rulesCustomer(keep)) || matchCustomer(keep && keep.length > custRaw.length ? keep : custRaw);
       }
     });
   }
