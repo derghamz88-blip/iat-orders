@@ -3612,7 +3612,9 @@ async function _clearTenderSheetInner(token, fileId){
 }
 
 function resetAll(){
-  confDlg('Reset ALL?\n• Fresh orders\n• Tender orders\n• Loading sheet\n• Tender sheet', async ()=>{
+  confDlg('Reset ALL?\n• Fresh orders\n• Tender orders\n• Loading sheet\n• Tender sheet', ()=>_resetAllNow());
+}
+async function _resetAllNow(){
     try{
       toast('⏳ Resetting...','ok');
 
@@ -3659,12 +3661,46 @@ function resetAll(){
       await fetch(base+`tender%20order/range(address='BB5:BB1000')/clear`,{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({applyTo:'Contents'})});
 
       toast('✓ Reset All done!','ok');
+      return true;
     }catch(e){
       toast('Error: '+e.message,'err');
       console.error(e);
+      return false;
     }
-  });
 }
+
+// ══ NEW PRODUCTION DATE → start clean ══
+// When the date at the top is moved to a LATER date on this device (e.g. the 12th is done, now the 13th), the app asks
+// to start the new date clean: first a full copy goes to the archive (OneDrive IAT_archive), then the same as 🗑 Reset All
+// (fresh + tender orders, Loading A5:AQ1000 + BB, tender order AI5:AR1000 + BB). The old date's tender orders for the
+// T.Report are kept by the date change itself (IAT_tender_days). "Cancel" = only the date changes, nothing is cleared.
+// A date that comes from another device (Live) never asks: the device that changed it asked.
+(()=>{
+  const el=document.getElementById('orderDate'); if(!el) return;
+  const fmt=d=>String(d||'').split('-').reverse().join('/');
+  let from=el.value, t=null;
+  el.addEventListener('focus',()=>{ if(!t) from=el.value; });
+  el.addEventListener('change',()=>{
+    if(window.IAT_ARCHIVE) return;
+    clearTimeout(t);
+    t=setTimeout(()=>{                                   // wait a moment: typing a date on the laptop changes it more than once
+      t=null;
+      const old=from, nw=el.value; from=nw;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(old||'')||!/^\d{4}-\d{2}-\d{2}$/.test(nw||'')||nw<=old) return;
+      const n=orders.length, nt=(tenderOrders||[]).length;
+      confDlg('📅 New production date '+fmt(nw)+'.\n\nStart it clean?\n'+
+        '1. A copy of everything now goes to the 🗄 archive\n'+
+        '2. Then Reset All: fresh orders ('+n+' lines), tender orders ('+nt+' lines), Loading sheet and tender sheet in the Excel\n\n'+
+        'Cancel = only the date changes, nothing is cleared.', async ()=>{
+        toast('⏳ Saving a copy to the archive...','ok');
+        let ok=true;
+        if(n||nt){ try{ ok=await ARC.snapshot(); }catch(e){ ok=false; } }
+        if(!ok){ toast('✗ Not reset: the copy could not be saved to the archive. Try 🗑 Reset All again when OneDrive works','err'); return; }
+        if(await _resetAllNow()) toast('📅 '+fmt(nw)+' started clean','ok');
+      });
+    },900);
+  });
+})();
 
 // ── PDF Folder Print ──
 async function killExcel(){
@@ -10027,6 +10063,7 @@ const ARC=(()=>{
       last=Date.now();
       if(st){ st.style.color='var(--teal)'; st.textContent='✓ Snapshot saved: '+label(name); }
       if(interactive) toast('📸 Snapshot saved: '+label(name),'ok');
+      return true;
     }catch(e){
       console.warn('archive snapshot failed',e);
       if(st){ st.style.color='var(--red)'; st.textContent='✗ Snapshot not saved: '+e.message; }
