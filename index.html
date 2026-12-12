@@ -8368,11 +8368,14 @@ function sendDriversWhatsAppFromPage(){
       return cs.display!=='none'&&cs.visibility!=='hidden'&&el.offsetWidth>0&&el.offsetHeight>0;
     });
   }
+  let hiddenSince=document.hidden?Date.now():0;
+  document.addEventListener('visibilitychange',()=>{ hiddenSince=document.hidden?Date.now():0; });
   function busyReason(){
     if(hold) return 'hold';
     if(busyOps>0) return 'saving/printing';
-    if(overlayOpen()) return 'editing';
-    if(Date.now()-lastTyped<12000) return 'typing';
+    const away=hiddenSince&&Date.now()-hiddenSince>60000;      // window minimized / in the back for 1 min: nobody is editing or typing
+    if(!away&&overlayOpen()) return 'editing';
+    if(!away&&Date.now()-lastTyped<12000) return 'typing';
     return '';
   }
 
@@ -8844,19 +8847,30 @@ function sendDriversWhatsAppFromPage(){
     const s={pf:maxN(freshRows()),pt:maxN(tenderOrders),pids:tenderOrders.map(o=>o.waId).filter(Boolean),deadline:0,tries:0,paused:false,next:0,last:(apGet()||{}).last||''};
     apPut(s); return s;
   }
+  // s.man = fresh ranges printed by hand AHEAD of "printed up to" (e.g. 9 printed while 7-8 still wait): never printed again
+  function manNorm(s){
+    s.man=(Array.isArray(s.man)?s.man:[]).filter(r=>Array.isArray(r)&&r[1]>=r[0]&&r[1]>s.pf).sort((a,b)=>a[0]-b[0]);
+    let moved=true; while(moved){ moved=false; s.man=s.man.filter(r=>{ if(r[0]<=s.pf+1){ s.pf=Math.max(s.pf,r[1]); moved=true; return false; } return true; }); }
+  }
+  const manHas=(s,n)=>(s.man||[]).some(r=>n>=r[0]&&n<=r[1]);
   function apPlan(){
     const s=apGet()||apBaseline();
     const mf=maxN(freshRows()), mt=maxN(tenderOrders);
     // list cleared -> start again from 0; last order(s) deleted -> "printed up to" follows the list down (never back to 0, that would print everything again)
-    if(mf<s.pf) s.pf=mf;
+    if(mf<s.pf){ s.pf=mf; s.man=[]; }
     if(mt<s.pt){ s.pt=mt; if(!mt) s.pids=[]; }
-    const pf=freshRows().filter(o=>nOf(o)>s.pf);
-    const pt=tenderOrders.filter(o=>nOf(o)>s.pt||(o.waId&&!s.pids.includes(o.waId)));
+    if(!Array.isArray(s.pids)) s.pids=[];
+    manNorm(s); s.man=s.man.filter(r=>r[0]<=mf);
+    const pf=freshRows().filter(o=>nOf(o)>s.pf&&!manHas(s,nOf(o)));
+    // tender: a WhatsApp order already printed (its id is in pids) is never printed again, whatever its number
+    const pt=tenderOrders.filter(o=>o.waId?!s.pids.includes(o.waId):nOf(o)>s.pt);
+    const fFrom=pf.length?Math.min(...pf.map(nOf)):0, fTo=pf.length?maxN(pf):0;
+    const blocks=[]; if(pf.length){ let a=fFrom; for(let n=fFrom;n<=fTo+1;n++){ if(n>fTo||manHas(s,n)){ if(n-1>=a) blocks.push([a,n-1]); a=n+1; } } }
     return {s,mf,mt,pf,pt,doF:pf.length>0,doT:pt.length>0,wa:pf.some(o=>o.waId)||pt.some(o=>o.waId),
-      fFrom:s.pf+1,fTo:mf,tFrom:pt.length?Math.min(...pt.map(nOf)):0,tTo:pt.length?maxN(pt):0};
+      fFrom,fTo,blocks,tFrom:pt.length?Math.min(...pt.map(nOf)):0,tTo:pt.length?maxN(pt):0};
   }
   const apFmt=ms=>{const t=Math.max(0,Math.ceil(ms/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');};
-  const apRange=p=>[p.doF?'Fresh '+(p.fFrom===p.fTo?p.fTo:p.fFrom+'–'+p.fTo):'',p.doT?'Tender '+(p.tFrom===p.tTo?p.tTo:p.tFrom+'–'+p.tTo):''].filter(Boolean).join(' · ');
+  const apRange=p=>[p.doF?'Fresh '+(p.blocks&&p.blocks.length?p.blocks:[[p.fFrom,p.fTo]]).map(b=>b[0]===b[1]?b[0]:b[0]+'–'+b[1]).join(', '):'',p.doT?'Tender '+(p.tFrom===p.tTo?p.tTo:p.tFrom+'–'+p.tTo):''].filter(Boolean).join(' · ');
   function apPaint(){
     const s=apGet()||{}, p=apPlan();
     const armed=apOn&&p.wa&&s.deadline&&(p.doF||p.doT);
@@ -8907,7 +8921,8 @@ function sendDriversWhatsAppFromPage(){
       if(p.doF){
         window._lastSaveTs=0; await saveOrdersToLoading(p.fFrom,p.fTo,date);
         if(!(window._lastSaveTs>0)) throw new Error('could not save the fresh orders to Excel');
-        jobs.push({action:'',from:p.fFrom,to:p.fTo,_includeSaveTs:true},{action:'print_labels',from:p.fFrom,to:p.fTo,_includeSaveTs:true});
+        for(const b of (p.blocks.length?p.blocks:[[p.fFrom,p.fTo]]))     // orders printed by hand in between are left out
+          jobs.push({action:'',from:b[0],to:b[1],_includeSaveTs:true},{action:'print_labels',from:b[0],to:b[1],_includeSaveTs:true});
       }
       if(p.doT){
         window._lastSaveTs=0; await tenderSaveToExcel(p.tFrom,p.tTo);
@@ -8922,7 +8937,7 @@ function sendDriversWhatsAppFromPage(){
       if(!r.ok) throw new Error('print signal refused ('+r.status+')');
       window._lastSaveTs=signalTs;
       const t=apGet()||s;
-      if(p.doF) t.pf=Math.max(t.pf,p.fTo);
+      if(p.doF){ t.pf=Math.max(t.pf,p.fTo); manNorm(t); }
       if(p.doT){ t.pt=Math.max(t.pt,p.tTo); t.pids=(t.pids||[]).concat(p.pt.map(o=>o.waId).filter(Boolean)); }
       t.deadline=0; t.tries=0; t.next=0; t.paused=false;
       t.last=new Date().toTimeString().slice(0,5)+' - '+apRange(p);
@@ -8945,6 +8960,7 @@ function sendDriversWhatsAppFromPage(){
     if(isFinite(+r.pf)) s.pf=+r.pf;
     if(isFinite(+r.pt)) s.pt=+r.pt;
     if(Array.isArray(r.pids)) s.pids=[...new Set([...(s.pids||[]),...r.pids])];
+    if(Array.isArray(r.man)) s.man=r.man.filter(x=>Array.isArray(x)).map(x=>[+x[0],+x[1]]);
     s.deadline=(r.station!==false&&+r.deadline)||0; s.tries=0; s.next=0; apPut(s);
   }
   function apTick(){
@@ -8969,7 +8985,11 @@ function sendDriversWhatsAppFromPage(){
   // a manual Save+Print / Print counts as "printed" so the automatic one never repeats it
   function apMarkFresh(from,to){
     const s=apGet()||apBaseline(), mf=maxN(freshRows());
-    if(from&&from<=s.pf+1&&to) s.pf=Math.max(s.pf,Math.min(to,mf));
+    if(from&&to){
+      if(from<=s.pf+1) s.pf=Math.max(s.pf,Math.min(to,mf));
+      else (s.man=Array.isArray(s.man)?s.man:[]).push([from,Math.min(to,mf)]);   // printed ahead: remember it
+      manNorm(s);
+    }
     apPut(s);
   }
   function apMarkTender(from,to){
@@ -8984,7 +9004,8 @@ function sendDriversWhatsAppFromPage(){
   async function shareMarks(){
     try{
       const s=apGet(); if(!s) return;
-      ack.pr={ts:Date.now(),day:hdrDate(),pf:s.pf,pfKey:keyF(s.pf),pt:s.pt,ptKey:keyT(s.pt),pids:(s.pids||[]).slice(-150)};
+      ack.pr={ts:Date.now(),day:hdrDate(),pf:s.pf,pfKey:keyF(s.pf),pt:s.pt,ptKey:keyT(s.pt),pids:(s.pids||[]).slice(-150),
+        man:(s.man||[]).map(r=>[r[0],r[1],keyF(r[1])])};
       dirty=true; LS.set('iat_inc_ack',ack);
       const t=await tok(); if(t) await writeAck(t);
     }catch(e){ console.warn('share marks',e); }
@@ -8995,7 +9016,8 @@ function sendDriversWhatsAppFromPage(){
     if(pr.pf>s.pf&&pr.pfKey&&keyF(pr.pf)===pr.pfKey){ s.pf=pr.pf; ch=true; }
     if(pr.pt>s.pt&&pr.ptKey&&keyT(pr.pt)===pr.ptKey){ s.pt=pr.pt; ch=true; }
     if(Array.isArray(pr.pids)){ const n=pr.pids.filter(x=>!s.pids.includes(x)); if(n.length){ s.pids=s.pids.concat(n); ch=true; } }
-    if(ch) apPut(s);
+    if(Array.isArray(pr.man)) pr.man.forEach(r=>{ if(Array.isArray(r)&&r[1]>s.pf&&r[2]&&keyF(r[1])===r[2]&&!manHas(s,r[0])){ (s.man=s.man||[]).push([r[0],r[1]]); ch=true; } });
+    if(ch){ manNorm(s); apPut(s); }
   };
   const apIn=id=>parseInt((document.getElementById(id)||{}).value,10)||0;
   const apWrap=(name,fn)=>{ const f=window[name]; if(typeof f!=='function') return; window[name]=async function(){ const r=await f.apply(this,arguments); try{fn(); shareMarks();}catch(e){} return r; }; };
@@ -9004,7 +9026,7 @@ function sendDriversWhatsAppFromPage(){
   apWrap('printAllTender',()=>apMarkTender(apIn('tenderPrintFrom'),apIn('tenderPrintTo')));
   apWrap('savePrintTender',()=>apMarkTender(apIn('tenderPrintFrom'),apIn('tenderPrintTo')));
   if(isStation&&!apOn){ apOn=true; LS.set('iat_ap_on',true); }
-  setInterval(apTick,5000); setTimeout(apTick,4000);
+  setInterval(apTick,5000); setTimeout(apTick,4000); window.__iatApTick=apTick;
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(apTick,500); });
   window.addEventListener('focus',()=>setTimeout(apTick,500));
   apPaint();
@@ -9039,7 +9061,7 @@ function sendDriversWhatsAppFromPage(){
   function stBody(){
     const a=apGet()||{}, p=apPlan(), armed=apOn&&p.wa&&a.deadline&&(p.doF||p.doT);
     return {device:DEV,station:true,pref:isStation,mobile:MOBILE,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
-      imp:on,ap:apOn,apMin,pf:a.pf||0,pt:a.pt||0,pids:(a.pids||[]).slice(-300),deadline:armed?a.deadline:0,
+      imp:on,ap:apOn,apMin,pf:a.pf||0,pt:a.pt||0,pids:(a.pids||[]).slice(-300),man:(a.man||[]).slice(-50),deadline:armed?a.deadline:0,
       last:a.last||'',next:armed?hm(a.deadline)+' → '+apRange(p):''};
   }
   async function stConfirm(t){                 // right before an import / a print: am I still the one?
@@ -9146,6 +9168,19 @@ function sendDriversWhatsAppFromPage(){
   setInterval(stBar,1000);
   setInterval(stCard,5000);
   setTimeout(stBeat,1500); setInterval(stBeat,ST_BEAT);
+  // Minimized / hidden window: the browser slows normal timers down to once a minute. A worker's clock is not slowed,
+  // so it keeps the runner file fresh (other devices see it alive), the WhatsApp import and the auto-print on time.
+  try{
+    const wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),5000);'],{type:'text/javascript'})));
+    let lastBeat=0;
+    wk.onmessage=()=>{
+      if(!document.hidden||window.IAT_ARCHIVE) return;           // visible: the normal timers do it
+      try{ stLease(); }catch(e){}
+      if(Date.now()-lastBeat>=ST_BEAT){ lastBeat=Date.now(); stBeat(); }
+      try{ poll(false); }catch(e){}
+      try{ if(typeof window.__iatApTick==='function') window.__iatApTick(); }catch(e){}
+    };
+  }catch(e){ console.warn('worker clock',e); }
   setTimeout(stCard,0); stBar();
 
   setInterval(()=>poll(false),3000);
