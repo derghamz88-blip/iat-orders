@@ -6463,10 +6463,12 @@ function matchProduct(raw) {
 
   // CTN → Chicken (القياس يُحدد من picker)
   if(/\bctn\b/i.test(r)) return 'Chicken';
+  // "whole chicken boneless with wings" = Chicken shawarma + note "with wings" (same rule in the quotations app)
+  if (/boneless\s*with\s*wings?/i.test(r)) return 'Chicken shawarma';
 
   // BL-SL / BL-SO / SL variants first
   const isBLSL = /\bbl[.\-\/\s]?sl\b|boneless[.\-\s]?skinless|b\/l[.\-\s]?s\/l/i.test(r);
-  const isBLSO = /\bbl[.\-\/\s]?so\b|b\/l[.\-\s]?s\/o/i.test(r);
+  const isBLSO = /\bbl[.\-\/\s]?so\b|b\/l[.\-\s]?s\/o|\bbl[.\-\/\s]*skin[\s\-]*on\b|boneless[.\-\s]*skin[\s\-]*on\b/i.test(r);   // "BL/Skin ON" = BL-SO (same rule in the quotations app)
   const isSL   = /\bskinless\b|\bsl\b/i.test(r) && !isBLSL && !isBLSO;
   const is500  = /\b500\s*g(m|r)?\b|\b500\b/i.test(r);
 
@@ -6511,7 +6513,7 @@ function matchProduct(raw) {
   if (/\bgizzard\b/i.test(r)) return is500 ? 'Gizzard 500' : 'Gizzard';
 
   // Other
-  if (/\bminced\b|\bmince\b/i.test(r)) return 'Minced';
+  if (/\bminced\b|\bmince\b/i.test(r)) return is500 ? 'Minced 500' : 'Minced';   // "minced 500" = 500 g trays (same rule in the quotations app)
   if (/\bbone[s]?\b/i.test(r)) return 'Bone';
   if (/\bneck[s]?\b/i.test(r)) return 'Neck';
   if (/\bskin\b/i.test(r)) return 'Skin';
@@ -6671,6 +6673,7 @@ function isCustomerLine(line) {
   return !hasQty || line.split(/\s+/).length <= 3;
 }
 
+const _lineXNote = raw => /boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'with wings' : '';   // same in the quotations app
 function parseOrdersFromText(text) {
   text = rulesFix(text);   // reading rules (file)
   const prodOf = (parsed, rawLine) => {
@@ -6713,7 +6716,7 @@ function parseOrdersFromText(text) {
         const parsed = parseLine(lines[i]);
         if (parsed && parsed.qty > 0) {
           const product = prodOf(parsed, rawL[i].r);
-          results.push({ customer, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, rawL[i].n].filter(Boolean).join(' · '), _rawC: custRaw, _rawP: parsed.prodRaw });
+          results.push({ customer, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, rawL[i].n, _lineXNote(parsed.prodRaw)].filter(Boolean).join(' · '), _rawC: custRaw, _rawP: parsed.prodRaw });
         }
       }
     });
@@ -6737,7 +6740,7 @@ function parseOrdersFromText(text) {
       const parsed = parseLine(line);
       if (parsed && parsed.qty > 0 && currentCust) {
         const product = prodOf(parsed, rr);
-        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn, pkgNote].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
+        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn, pkgNote, _lineXNote(parsed.prodRaw)].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
       } else if (!parsed || isCustomerLine(line) || (!currentCust && !/breast|leg|drum|thigh|wing|liver|heart|gizzard|chicken|bone|minced|neck|skin|kashra|tail|tawook|shawarma|tender/i.test(parsed.prodRaw))) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
         const keep = custKeep(rr);
