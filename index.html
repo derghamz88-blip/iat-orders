@@ -6729,6 +6729,14 @@ function isCustomerLine(line) {
 // extra note on a line (same rule in the quotations app): "boneless with wings" -> note "chicken shawarma"
 // fixes made on WhatsApp (reply to a check alert of the quotations app): OneDrive iat_line_fixes.json {p: words -> product, n: words -> note}
 const _lineFix = (k, raw) => { const f = window.IAT_LINE_FIX; return (f && f[k] && f[k][_learnKey(raw)]) || ''; };
+// frozen breast: the carton size (12 kg SAMARA / 15 kg GOLDYCO in Odoo) goes in the note, with the cartons (same rule in the quotations app)
+const _frozenCtnKg = line => { const rest = String(line || '').replace(/^\s*\d+(?:\.\d+)?\s*(?:kgs?|kilos?)?\b/i, ''); const m = rest.match(/\b(12|15)\s*(?:kgs?|k)\b/i); return m ? +m[1] : 0; };
+const _frozenNote = (product, qty, line, notes) => {
+  if (product !== 'Breast Frozen') return '';
+  const ck = _frozenCtnKg(line); if (!ck) return '';
+  const n = Number(qty) / ck;
+  return ck + ' kg ctn' + (!/\d+\s*ctn/i.test(notes.filter(Boolean).join(' ')) && Number.isInteger(n) ? ' · ' + n + ' ctn' : '');
+};
 const _lineXNote = raw => [/boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '', _lineFix('n', raw)].filter(Boolean).join(' · ');
 function parseOrdersFromText(text) {
   text = rulesFix(text);   // reading rules (file)
@@ -6774,7 +6782,7 @@ function parseOrdersFromText(text) {
         const parsed = parseLine(lines[i]);
         if (parsed && parsed.qty > 0) {
           const product = prodOf(parsed, rawL[i].r);
-          results.push({ customer, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, rawL[i].n, _lineXNote(parsed.prodRaw)].filter(Boolean).join(' · '), _rawC: custRaw, _rawP: parsed.prodRaw });
+          results.push({ customer, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, rawL[i].n, _lineXNote(parsed.prodRaw), _frozenNote(product, parsed.qty, rawL[i].r, [parsed.note, rawL[i].n])].filter(Boolean).join(' · '), _rawC: custRaw, _rawP: parsed.prodRaw });
         }
       }
     });
@@ -6798,7 +6806,7 @@ function parseOrdersFromText(text) {
       const parsed = parseLine(line);
       if (parsed && parsed.qty > 0 && currentCust) {
         const product = prodOf(parsed, rr);
-        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn, pkgNote, _lineXNote(parsed.prodRaw)].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
+        results.push({ customer: currentCust, product, qty: parsed.qty, size: parsed.size, note: [parsed.note, pn, pkgNote, _lineXNote(parsed.prodRaw), _frozenNote(product, parsed.qty, rr, [parsed.note, pn])].filter(Boolean).join(' · '), _rawC: line, _rawP: parsed.prodRaw });
       } else if (!parsed || isCustomerLine(line) || (!currentCust && !/breast|leg|drum|thigh|wing|liver|heart|gizzard|chicken|bone|minced|neck|skin|kashra|tail|tawook|shawarma|tender/i.test(parsed.prodRaw))) {
         const custRaw = line.replace(/order\s*\d+/gi, '').replace(/^\d+[\.\)]\s*/, '').trim();
         const keep = custKeep(rr);
