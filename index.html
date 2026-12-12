@@ -6727,11 +6727,14 @@ function isCustomerLine(line) {
 }
 
 // extra note on a line (same rule in the quotations app): "boneless with wings" -> note "chicken shawarma"
-const _lineXNote = raw => /boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '';
+// fixes made on WhatsApp (reply to a check alert of the quotations app): OneDrive iat_line_fixes.json {p: words -> product, n: words -> note}
+const _lineFix = (k, raw) => { const f = window.IAT_LINE_FIX; return (f && f[k] && f[k][_learnKey(raw)]) || ''; };
+const _lineXNote = raw => [/boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '', _lineFix('n', raw)].filter(Boolean).join(' · ');
 function parseOrdersFromText(text) {
   text = rulesFix(text);   // reading rules (file)
   const prodOf = (parsed, rawLine) => {
     const nm = String(parsed.prodRaw).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    const fx = _lineFix('p', nm); if (fx) return fx;                 // fixed on WhatsApp (reply to a check alert): same in the quotations app
     const lrn = learnLookup('p', nm); if (lrn) return PROD_RENAMES[lrn] || lrn;          // corrections you made always win
     const v = rulesProduct(rawLine) || matchProduct(parsed.prodRaw);
     return PROD_RENAMES[v] || v;                                    // old names (e.g. Chicken shawarma) -> the Excel list name
@@ -8831,6 +8834,45 @@ function sendDriversWhatsAppFromPage(){
   }
   window.__iatFeedBuild=feedBuild;
   setInterval(()=>{ feedTick(false); },15000);
+
+  // ══ 🔎 FIXES FROM WHATSAPP: a reply to a "check" alert of the quotations app ══
+  // iat_line_fixes.json = how to read those words next time (every device). iat_order_fixes.json = fix that order now:
+  // only the device that runs the orders applies it, once, to the rows of that WhatsApp message, then saves like a hand edit.
+  const LFIX_FILE='iat_line_fixes.json', OFIX_FILE='iat_order_fixes.json';
+  let fixBusy=false;
+  function fixApply(fx){
+    const done=new Set(LS.get('iat_fix_done',[])); let ch=false, n=0;
+    (fx||[]).forEach(f=>{
+      if(!f||!f.id||done.has(f.id)) return;
+      const rows=orders.filter(r=>!r.isTender&&r.waId&&String(r.waId).split('|').pop()===String(f.msg));
+      if(!rows.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
+      done.add(f.id);
+      if(f.kind==='customer'){ rows.forEach(r=>{ if(r.customer!==f.value){ r.customer=f.value; ch=true; } }); n++; return; }
+      let r=(f.line!=null&&rows[f.line]&&(f.iat==null||[f.iat,f.old,f.value].includes(rows[f.line].product)))?rows[f.line]:null;   // same line (maybe already fixed)
+      if(!r) r=rows.find(x=>f.iat!=null&&x.product===f.iat)||rows.find(x=>x.product===f.old)||(rows.length===1?rows[0]:null);
+      if(!r) return;
+      if(f.kind==='product'&&r.product!==f.value){ r.product=f.value; ch=true; n++; }
+      if(f.kind==='note'){ const ns=String(r.note||'').split(' · ').filter(Boolean); if(!ns.includes(f.value)){ ns.push(f.value); r.note=ns.join(' · '); ch=true; n++; } }
+    });
+    LS.set('iat_fix_done',[...done].slice(-500));
+    return ch?n:0;
+  }
+  async function fixTick(){
+    if(fixBusy||window.IAT_ARCHIVE) return;
+    fixBusy=true;
+    try{
+      const t=await tok(); if(!t) return;
+      const lf=await readJSON(LFIX_FILE,t).catch(()=>null);
+      if(lf&&typeof lf==='object') window.IAT_LINE_FIX={p:_learnNorm(lf.p||{}),n:_learnNorm(lf.n||{})};
+      if(!runsHere()) return;
+      const of=await readJSON(OFIX_FILE,t).catch(()=>null);
+      const n=fixApply(of&&Array.isArray(of.fixes)?of.fixes:[]);
+      if(n){ saveOrders(); renderOrders(); updateBadges(); toast('🔎 '+n+' fix(es) from WhatsApp','ok'); }
+    }catch(e){ console.warn('whatsapp fixes',e); }
+    finally{ fixBusy=false; }
+  }
+  window.__iatFixApply=fixApply;
+  setTimeout(fixTick,5000); setInterval(fixTick,60000);
 
   // ══ 🖨 AUTO-PRINT (Save+Print All by itself, X minutes after the first NEW WhatsApp order) ══
   // Fresh: prints from (last printed + 1) to the newest order. Tender: same, separately. Manual Save+Print keeps working exactly as before.
