@@ -6763,6 +6763,12 @@ function parseOrdersFromText(text) {
     .replace(/[📦🍟🚚✅❌🎯🍗🐔🥩🍖]/gu, '')
     .replace(/\s+/g, ' ').trim();
 
+  // "🆕 Name" (Quick Order 🆕 New customer): a customer not in Odoo yet -> the name as written, never guessed to another customer
+  const newCustOf = l => { const m = /^\s*🆕\s*(.+)$/u.exec(String(l || '').replace(/\*([^*]*)\*/g, '$1'));
+    if (!m) return '';
+    const n = m[1].replace(/\(\s*(PO|LPO|P\.O\.?)\b[^)]*\)/gi, ' ').replace(/[()[\]]/g, ' ').replace(/\border\s*\d+/gi, '').replace(/\s+/g, ' ').trim();
+    if (!n) return '';
+    return _odooAlias(n) || customers.find(c => _custClean(c) && _custKey(c) === _custKey(n)) || learnLookup('c', n) || n; };
   const parenNote = l => [...String(l).matchAll(/\(([^)]*)\)/g)].map(m => m[1].replace(/[*_]/g, '').replace(/\s+/g, ' ').trim()).filter(t => t && t.length <= 40).join(' · ');
 
   // Strip WhatsApp headers: [date, time] Sender:
@@ -6777,13 +6783,14 @@ function parseOrdersFromText(text) {
       const lines = rawL.map(o => o.c);
       if (!lines.length) return;
       // ✅ اسم الزبون: نحذف الأقواس فقط لا محتواها
-      const custRaw = lines[0]
+      const nc = newCustOf(rawL[0].r);
+      const custRaw = lines[0].replace(/^🆕\s*/u, '')
         .replace(/[()[\]]/g, ' ')
         .replace(/order\s*\d+/gi, '')
         .replace(/^\d+[\.\)]\s*/, '')
         .replace(/\s+/g,' ').trim();
       if (!custRaw) return;
-      const customer = _odooAlias(custRaw) || learnLookup('c', custRaw) || rulesCustomer(rawL[0].r) || matchCustomer(custRaw);   // names book first: one list for both apps
+      const customer = nc || _odooAlias(custRaw) || learnLookup('c', custRaw) || rulesCustomer(rawL[0].r) || matchCustomer(custRaw);   // names book first: one list for both apps
       for (let i = 1; i < lines.length; i++) {
         const parsed = parseLine(lines[i]);
         if (parsed && parsed.qty > 0) {
@@ -6809,6 +6816,8 @@ function parseOrdersFromText(text) {
       }
       if (currentCust && /^order\s*(no\.?\s*)?\d+\s*$/i.test(line)) return;               // "Order 2" line = not an item
       if (/^\d+(\.\d+)?\s*(g|gm|gms|gr|grm|grams?)\s*\)?\s*$/i.test(String(rr).trim())) return; // "250 g )" = rest of a note in brackets
+      const nc = newCustOf(rr);
+      if (nc) { custStart = results.length; pkgNote = ''; currentCust = nc; return; }
       const parsed = parseLine(line);
       if (parsed && parsed.qty > 0 && currentCust) {
         const product = prodOf(parsed, rr);
