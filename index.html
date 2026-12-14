@@ -9520,7 +9520,8 @@ function trRender(){
     +r.losses.map(l=>`<div style="padding:6px 0;border-bottom:1px dashed var(--b1)"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.78rem"><b>${l.key} · ${l.name}</b>${trVerdict(l.diff,l.pct)}</div><div style="font-size:.6rem;color:var(--muted)">${trEsc(l.how)} · ${trF(l.inp)} → ${trF(l.out)} kg</div></div>`).join(''),'var(--amber)');
   const seg=`<div style="display:flex;gap:6px"><button class="btn btn-sm ${_trView==='edit'?'btn-teal':'btn-ghost'}" onclick="trView('edit')" style="flex:1;font-size:.74rem;padding:7px">✏️ Edit</button><button class="btn btn-sm ${_trView==='report'?'btn-teal':'btn-ghost'}" onclick="trView('report')" style="flex:1;font-size:.74rem;padding:7px">📤 Report</button></div>`;
   if(_trView==='report'){ box.innerHTML=seg+trReportHTML(); trFillFrame(); return; }
-  box.innerHTML=seg+h;
+  const signIn=_trNeedSignIn[trDay()]?`<button class="btn btn-amber" onclick="trLoadDay(trDay(),true)" style="width:100%;padding:12px;font-size:.85rem;font-weight:800">☁ Sign in to OneDrive to load ${trEsc(trDay())}</button><div style="font-size:.62rem;color:var(--muted);margin-top:-4px">The report of this day is on OneDrive. Until you sign in, this phone shows only what was typed on it.</div>`:'';
+  box.innerHTML=seg+signIn+h;
 }
 function trAddMan(){
   const t=document.getElementById('trT').value, l=document.getElementById('trL').value.trim(), q=trNum(document.getElementById('trK').value);
@@ -9700,7 +9701,8 @@ function trPrint(){
 const TDAY=(()=>{
   const DIR='IAT_tender_days', G='https://graph.microsoft.com/v1.0/me/drive/root:/';
   const isArc=()=>!!window.IAT_ARCHIVE;
-  async function tok(i){ try{ return await getODTokenSilent(); }catch(e){ if(i) return await getODToken(); throw e; } }
+  let _tk=null,_tkAt=0;                                                     // keep a token from a sign-in tap for 45 min (some phones fail the silent one)
+  async function tok(i){ try{ const t=await getODTokenSilent(); _tk=t; _tkAt=Date.now(); return t; }catch(e){ if(_tk&&Date.now()-_tkAt<45*60000) return _tk; if(i){ const t=await getODToken(); _tk=t; _tkAt=Date.now(); return t; } throw e; } }
   async function getJ(name,t){ const r=await fetch(`${G}${DIR}/${name}.json:/content`,{headers:{Authorization:'Bearer '+t}}); if(r.status===404) return null; if(!r.ok) throw new Error('read '+r.status); return await r.json(); }
   async function putJ(name,obj,t){ const r=await fetch(`${G}${DIR}/${name}.json:/content`,{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(obj)}); if(!r.ok) throw new Error('save '+r.status); }
   const hdr=()=>(document.getElementById('orderDate')||{}).value||todayStr();
@@ -9787,10 +9789,11 @@ function trRefreshIfOpen(){
 }
 setInterval(trRefreshIfOpen,30000);
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(trRefreshIfOpen,800); });
-async function trLoadDay(d){
+const _trNeedSignIn={};
+async function trLoadDay(d,interactive){
   const seq=++_trLoadSeq; let t;
-  try{ t=await TDAY.tok(false); }catch(e){                               // OneDrive needs a sign-in tap: say so instead of showing nothing
-    _trDaySt[d]='☁ Tap 📅 This day\'s saved orders to sign in to OneDrive and load '+d; if(seq===_trLoadSeq&&trDay()===d) trRender(); return; }
+  try{ t=await TDAY.tok(!!interactive); _trNeedSignIn[d]=false; }catch(e){   // OneDrive needs a sign-in tap: show a big button instead of an empty report
+    _trNeedSignIn[d]=true; _trDaySt[d]='☁ OneDrive sign-in needed to load '+d; if(seq===_trLoadSeq&&trDay()===d) trRender(); return; }
   try{
     const rep=await TDAY.getJ(d+'_report',t);
     const dirty=!!LS.get(trDirtyKey(d),false), remoteNew=!!rep&&trNum(rep.ts)!==LS.get(trRtsKey(d),0);
@@ -9824,7 +9827,7 @@ async function trLoadDay(d){
 async function trUseDay(){
   const d=trDay();
   LS.set('iat_tr_file_'+d,null);
-  try{ const t=await TDAY.tok(true), day=await TDAY.getJ(d,t);
+  try{ const t=await TDAY.tok(true), day=await TDAY.getJ(d,t); _trNeedSignIn[d]=false; trLoadDay(d,true);
     if(!day||!Array.isArray(day.rows)){
       trNewRows(); const ok=await trFromBackupFile(d,t); _trOrdDay=''; trOrdSync(); trTouch(); trRender();
       toast(ok?_trDaySt[d]:'No tender orders saved for '+d,ok?'ok':'err'); return; }
