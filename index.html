@@ -6521,7 +6521,11 @@ function _matchCustomer0(raw) {
 }
 
 // ── PRODUCT MAP ──
-const _SKL = /skin\s*less|without\s*skin|no\s*skin|\bbl[.\-\/\s]?sl\b|b\/l[.\-\s]?s\/l/i;   // skinless (same in the quotations app)
+const _SKL = /skin\s*les?s?\b|\bs\/?less\b|without\s*skin|no\s*skin|\bbl[.\-\/\s]?sl\b|b\/l[.\-\s]?s\/l/i;   // skinless (same in the quotations app)
+// boneless / skinless / skin on written apart, any order (same in the quotations app)
+const _BONE_W = /\bbon?e?[\s\-]*les?s?\b|de-?boned|\bb\/?less\b|\bbl\b|b\/l/i;
+const _SKINL_W = /skin[\s\-]*les?s?\b|\bs\/?less\b|without\s*skin|no\s*skin|\bsl\b|s\/l/i;
+const _SKINON_W = /skin[\s\-]*on\b|with\s*skin|\bs\/o\b/i;
 function matchProduct(raw) {
   raw = raw.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
   const learned = learnLookup('p', raw);
@@ -6536,8 +6540,10 @@ function matchProduct(raw) {
   if (/boneless\s*with\s*wings?/i.test(r)) return 'Chicken BLW Wings';
 
   // BL-SL / BL-SO / SL variants first
-  const isBLSL = /\bbl\s*[.\-\/]?\s*sl\b|bon?e?less[.\-\s]*skin[\s\-]*less|b\/l[.\-\s]?s\/l/i.test(r);   // also "bl / sl", "bonless skinless"
-  const isBLSO = /\bbl\s*[.\-\/]?\s*s\s*\/?\s*on?\b|b\/l[.\-\s]?s\/o|\bbl[.\-\/\s]*skin[\s\-]*on\b|bon?e?less[.\-\s]*skin[\s\-]*on\b/i.test(r);   // also "bl/s on", "bl/ so"   // "BL/Skin ON" = BL-SO (same rule in the quotations app)
+  let isBLSL = /\bbl\s*[.\-\/]?\s*sl\b|bon?e?less[.\-\s]*skin[\s\-]*less|b\/l[.\-\s]?s\/l/i.test(r);   // also "bl / sl", "bonless skinless"
+  let isBLSO = /\bbl\s*[.\-\/]?\s*s\s*\/?\s*on?\b|b\/l[.\-\s]?s\/o|\bbl[.\-\/\s]*skin[\s\-]*on\b|bon?e?less[.\-\s]*skin[\s\-]*on\b/i.test(r);   // also "bl/s on", "bl/ so"   // "BL/Skin ON" = BL-SO (same rule in the quotations app)
+  if (!isBLSL && _BONE_W.test(r) && _SKINL_W.test(r)) isBLSL = true;
+  if (!isBLSL && !isBLSO && _BONE_W.test(r) && _SKINON_W.test(r)) isBLSO = true;
   const isSL   = /\bskinless\b|\bsl\b/i.test(r) && !isBLSL && !isBLSO;
   const is500  = /\b500\s*g(m|r)?\b|\b500\b/i.test(r);
 
