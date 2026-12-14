@@ -9448,7 +9448,19 @@ function trCalc(){
   const inp=calc.defrost+calc.chem+calc.water+open+ret+manIn;
   const out=ordersKg+manOrderKg+trim+close+manOut;
   const diff=out-inp, pct=inp?diff/inp*100:0;
-  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed,ordsAll,startTot:open+ret};
+  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed,ordsAll,startTot:open+ret,losses:trLosses({calc,open,ret,manIn,manOut,trim,close,sold:ordersKg+manOrderKg,inp,out})};
+}
+// Three ways to read the loss (all: result = output - input, % of the input):
+//  1 Machine:    input = after defrost (10 kg/ctn) + chemical + water + start balance (+ returns); output = sold + trimming + end balance
+//  2 Raw weight: input = cartons x 12 kg (raw) + start balance (+ returns);                    output = sold + trimming + end balance
+//  3 Sold only:  input = as 2;                                                                 output = sold + end balance (trimming not counted)
+// "other input / output" from Extras count in all three.
+function trLosses(x){
+  const mk=(key,name,how,inp,out)=>({key,name,how,inp,out,diff:out-inp,pct:inp?(out-inp)/inp*100:0});
+  const in2=x.calc.raw+x.open+x.ret+x.manIn;
+  return [mk(1,'Machine','input: after defrost + chemical + water + start balance · output: sold + trimming + end balance',x.inp,x.out),
+          mk(2,'Raw weight','input: cartons × 12 kg + start balance · output: sold + trimming + end balance',in2,x.sold+x.trim+x.close+x.manOut),
+          mk(3,'Sold only','input: cartons × 12 kg + start balance · output: sold + end balance (no trimming)',in2,x.sold+x.close+x.manOut)];
 }
 function trVerdict(diff,pct){
   const z=Math.abs(pct)<0.05, c=z?'var(--muted)':(diff<0?'var(--red)':'var(--teal)');
@@ -9503,7 +9515,9 @@ function trRender(){
   h+=card('Result',
     line('Total input',trF(r.inp)+' kg')+line('Total output (orders + extras + trimming + end balance)',trF(r.out)+' kg')
     +`<div style="font-size:1.1rem;margin:8px 0 2px">${trVerdict(r.diff,r.pct)}</div>`
-    +(r.waste>0?`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">With the waste (${trF(r.waste)} kg) counted as accounted for:</div><div style="font-size:.85rem">${trVerdict(r.afterWaste,r.pctW)}</div>`:''),'var(--amber)');
+    +(r.waste>0?`<div style="font-size:.7rem;color:var(--muted);margin-top:4px">With the waste (${trF(r.waste)} kg) counted as accounted for:</div><div style="font-size:.85rem">${trVerdict(r.afterWaste,r.pctW)}</div>`:'')
+    +`<div style="margin-top:10px;font-size:.62rem;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)">3 ways to read the loss</div>`
+    +r.losses.map(l=>`<div style="padding:6px 0;border-bottom:1px dashed var(--b1)"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.78rem"><b>${l.key} · ${l.name}</b>${trVerdict(l.diff,l.pct)}</div><div style="font-size:.6rem;color:var(--muted)">${trEsc(l.how)} · ${trF(l.inp)} → ${trF(l.out)} kg</div></div>`).join(''),'var(--amber)');
   const seg=`<div style="display:flex;gap:6px"><button class="btn btn-sm ${_trView==='edit'?'btn-teal':'btn-ghost'}" onclick="trView('edit')" style="flex:1;font-size:.74rem;padding:7px">✏️ Edit</button><button class="btn btn-sm ${_trView==='report'?'btn-teal':'btn-ghost'}" onclick="trView('report')" style="flex:1;font-size:.74rem;padding:7px">📤 Report</button></div>`;
   if(_trView==='report'){ box.innerHTML=seg+trReportHTML(); trFillFrame(); return; }
   box.innerHTML=seg+h;
@@ -9525,6 +9539,7 @@ function trText(){
   r.man.forEach(x=>L.push(`+ ${x.t==='order'?'order not entered: ':x.t==='in'?'input: ':'output: '}${x.l||''} ${x.t==='order'?'× '+trF(trNum(x.q))+' = '+trF(trKg(x.l,x.q))+' kg':trF(trNum(x.q))+' kg'}`));
   L.push(`Trimming: ${trF(r.trim)} kg | End balance: ${trF(r.close)} kg`+(r.waste?` | Waste: ${trF(r.waste)} kg`:''));
   L.push('',`*Input:* ${trF(r.inp)} kg`,`*Output:* ${trF(r.out)} kg`,`*Result:* ${trSign(r.diff)} kg (${r.pct>0?'+':''}${Math.round(r.pct*10)/10}%) ${r.diff<0?'loss':'gain'}`);
+  L.push('','*Loss, 3 ways:*'); r.losses.forEach(l=>L.push(`${l.key} ${l.name}: ${trF(l.inp)} → ${trF(l.out)} kg = ${trSign(l.diff)} kg (${l.pct>0?'+':''}${Math.round(l.pct*10)/10}%)`));
   return L.join('\n');
 }
 
@@ -9670,6 +9685,7 @@ function trPrint(){
   ${r.ords.length?`<h2>Each order</h2><table>${r.ords.map(o=>row((o.num===''?'':'#'+e(o.num)+' ')+e(o.customer),trF(o.kg)+' kg',e(o.items.join(' · ')))).join('')}</table>`:''}
   <h2>Output</h2><table>${row('Orders',trF(r.ordersKg)+' kg')}${r.man.filter(x=>x.t==='order').map(x=>row('Order not entered: '+e(x.l),trF(trKg(x.l,x.q))+' kg','× '+trF(trNum(x.q)))).join('')}${r.manOut?row('Other output',trF(r.manOut)+' kg'):''}${row('Trimming',trF(r.trim)+' kg')}${row('Balance at end',trF(r.close)+' kg')}<tr class="tot"><td>Total output</td><td class="r">${trF(r.out)} kg</td><td></td></tr>${r.waste?row('Waste (info)',trF(r.waste)+' kg'):''}</table>
   <div class="res">Result: <span class="${cls}">${trSign(r.diff)} kg (${r.pct>0?'+':''}${Math.round(r.pct*10)/10}%) ${cls==='loss'?'loss':cls==='gain'?'gain':''}</span></div>
+  <h2>Loss, 3 ways</h2><table><tr><th>Way</th><th class="r">Input</th><th class="r">Output</th><th class="r">Result</th></tr>${r.losses.map(l=>`<tr><td><b>${l.key} · ${e(l.name)}</b><div class="n">${e(l.how)}</div></td><td class="r">${trF(l.inp)} kg</td><td class="r">${trF(l.out)} kg</td><td class="r ${Math.abs(l.pct)<0.05?'':(l.diff<0?'loss':'gain')}"><b>${trSign(l.diff)} kg (${l.pct>0?'+':''}${Math.round(l.pct*10)/10}%)</b></td></tr>`).join('')}</table>
   <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`;
   const w=window.open('','_blank'); if(!w){toast('Allow pop-ups to open the report','err');return;}
   w.document.write(html); w.document.close();
