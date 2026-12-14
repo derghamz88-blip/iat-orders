@@ -9748,14 +9748,18 @@ const trTsKey=d=>'iat_tr_ts_'+d;
 function trPackDay(d){ return {version:1,date:d,ts:LS.get(trTsKey(d),0),in:LS.get('iat_tr_in_'+d,{})||{},man:LS.get('iat_tr_man_'+d,[])||[],rm:LS.get('iat_tr_rm_'+d,[])||[],qty:LS.get('iat_tr_qty_'+d,{})||{},
   file:LS.get('iat_tr_file_'+d,null),ord:(function(){ const o=LS.get('iat_tr_orders_'+d,null); return o&&o.src!=='day'?o:null; })()}; }
 const _trPushT={};
+// Which copy wins: OneDrive's, unless THIS device has a change it has not sent yet ("dirty").
+// Decided by what this device last saw on OneDrive (rts), not by comparing clocks of different devices.
+const trDirtyKey=d=>'iat_tr_dirty_'+d, trRtsKey=d=>'iat_tr_rts_'+d;
+function trMarkDirty(d){ LS.set(trTsKey(d),Date.now()); LS.set(trDirtyKey(d),true); }
 function trTouch(){                                 // something was typed for this date: keep it and send it to OneDrive (after a short pause)
-  const d=trDay(); LS.set(trTsKey(d),Date.now());
+  const d=trDay(); trMarkDirty(d);
   clearTimeout(_trPushT[d]); _trPushT[d]=setTimeout(()=>trPushDay(d),1500);
 }
 async function trPushDay(d){
   clearTimeout(_trPushT[d]); _trPushT[d]=null;
   if(window.IAT_ARCHIVE) return;
-  try{ const t=await TDAY.tok(false); await TDAY.putJ(d+'_report',trPackDay(d),t); _trDaySt[d]='☁ Report of '+d+' saved '+new Date().toTimeString().slice(0,5); }
+  try{ const t=await TDAY.tok(false), pk=trPackDay(d); await TDAY.putJ(d+'_report',pk,t); LS.set(trRtsKey(d),pk.ts); if(LS.get(trTsKey(d),0)===pk.ts) LS.set(trDirtyKey(d),false); _trDaySt[d]='☁ Report of '+d+' saved '+new Date().toTimeString().slice(0,5); }
   catch(e){ _trDaySt[d]='⚠ Report not saved to OneDrive yet ('+(e.message||e)+') - it is kept on this device'; }
   const st=document.getElementById('trDaySt'); if(st&&trDay()===d) st.textContent=_trDaySt[d];
 }
@@ -9789,12 +9793,14 @@ async function trLoadDay(d){
     _trDaySt[d]='☁ Tap 📅 This day\'s saved orders to sign in to OneDrive and load '+d; if(seq===_trLoadSeq&&trDay()===d) trRender(); return; }
   try{
     const rep=await TDAY.getJ(d+'_report',t);
-    if(rep&&trNum(rep.ts)>LS.get(trTsKey(d),0)){                             // newer on OneDrive (typed on another device)
+    const dirty=!!LS.get(trDirtyKey(d),false), remoteNew=!!rep&&trNum(rep.ts)!==LS.get(trRtsKey(d),0);
+    const hasLocal=(()=>{ const i=LS.get('iat_tr_in_'+d,{})||{}; return Object.keys(i).some(k=>k!=='openFrom'&&String(i[k]??'')!=='')||(LS.get('iat_tr_man_'+d,[])||[]).length>0; })();
+    if(remoteNew&&(!dirty||trNum(rep.ts)>LS.get(trTsKey(d),0))){             // changed on OneDrive (another device) and nothing unsent here -> take it
       LS.set('iat_tr_in_'+d,rep.in||{}); LS.set('iat_tr_man_'+d,rep.man||[]); LS.set('iat_tr_rm_'+d,rep.rm||[]); LS.set('iat_tr_qty_'+d,rep.qty||{});
       LS.set('iat_tr_file_'+d,rep.file||null); if(rep.ord) LS.set('iat_tr_orders_'+d,rep.ord);
-      LS.set(trTsKey(d),trNum(rep.ts)); if(_trOrdDay===d) _trOrdDay='';
+      LS.set(trTsKey(d),trNum(rep.ts)); LS.set(trRtsKey(d),trNum(rep.ts)); LS.set(trDirtyKey(d),false); if(_trOrdDay===d) _trOrdDay='';
     }
-    else if(LS.get(trTsKey(d),0)>(rep?trNum(rep.ts):0)) trPushDay(d);       // typed here but not on OneDrive yet (offline / not signed in then): send it now
+    else if(dirty||(!rep&&hasLocal)) trPushDay(d);                          // typed here but not on OneDrive yet (offline / not signed in then): send it now
     const cur=LS.get('iat_tr_orders_'+d,null);
     if(!LS.get('iat_tr_file_'+d,null)&&(!cur||cur.src==='day')){             // no own choice for this date -> the day's saved orders
       const day=await TDAY.getJ(d,t);
@@ -9809,7 +9815,7 @@ async function trLoadDay(d){
     if((String(i.open)===''||i.openFrom)&&Date.now()-(_trOpenTried[d]||0)>60000){ _trOpenTried[d]=Date.now();
       for(let k=1;k<=10;k++){ const pd=trPrevDay(d,k), pr=await TDAY.getJ(pd+'_report',t).catch(()=>null);
         if(pr&&pr.in&&String(pr.in.close==null?'':pr.in.close)!==''){
-          if(String(i.open)!==String(pr.in.close)||i.openFrom!==pd){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); LS.set(trTsKey(d),Date.now()); trPushDay(d); }
+          if(String(i.open)!==String(pr.in.close)||i.openFrom!==pd){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); trMarkDirty(d); trPushDay(d); }
           break; } }
     }
   }catch(e){ _trDaySt[d]='⚠ Could not read '+d+' from OneDrive: '+(e.message||e); }
