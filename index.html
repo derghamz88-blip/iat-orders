@@ -1928,7 +1928,10 @@ function sortedProds(list){return[...list].sort((a,b)=>(freq[b]||0)-(freq[a]||0)
   document.getElementById('orderDate').value=savedDate||todayStr();
   // حفظ عند التغيير
   document.getElementById('orderDate').addEventListener('change',function(){
-    LS.set('iat_date',this.value);
+    // a LATER date is shared (Live) only after the "start clean?" answer below: else the device that runs the orders
+    // imports the new date's waiting orders first and the reset then wipes them (Union Al Barsha Mall, 14/12)
+    const cur=LS.get('iat_date',null);
+    if(window.IAT_ARCHIVE||!cur||!(this.value>cur)) LS.set('iat_date',this.value);
   });
   // ✅ تحميل Print Range المحفوظ
   const savedFrom=LS.get('iat_pfrom',null);
@@ -3680,24 +3683,33 @@ async function _resetAllNow(){
   const fmt=d=>String(d||'').split('-').reverse().join('/');
   let from=el.value, t=null;
   el.addEventListener('focus',()=>{ if(!t) from=el.value; });
+  // While the answer is pending, no WhatsApp order is imported on this device (window.IAT_DAY_SWITCH, read by the importer)
+  // and the new date is not sent to the other devices: it is sent after the reset (OK) or right away (Cancel).
+  const share=d=>{ if(d&&LS.get('iat_date',null)!==d) LS.set('iat_date',d); };
+  let swT=null;
+  const switching=v=>{ window.IAT_DAY_SWITCH=v; clearTimeout(swT); if(v) swT=setTimeout(()=>{ window.IAT_DAY_SWITCH=false; share(el.value); },10*60000); };
   el.addEventListener('change',()=>{
     if(window.IAT_ARCHIVE) return;
+    if(/^\d{4}-\d{2}-\d{2}$/.test(el.value||'')&&el.value>(from||'')) switching(true);   // at once: the dialog opens only after the pause below
     clearTimeout(t);
     t=setTimeout(()=>{                                   // wait a moment: typing a date on the laptop changes it more than once
       t=null;
       const old=from, nw=el.value; from=nw;
-      if(!/^\d{4}-\d{2}-\d{2}$/.test(old||'')||!/^\d{4}-\d{2}-\d{2}$/.test(nw||'')||nw<=old) return;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(old||'')||!/^\d{4}-\d{2}-\d{2}$/.test(nw||'')||nw<=old){ switching(false); share(nw); return; }
       const n=orders.length, nt=(tenderOrders||[]).length;
+      const done=()=>{ switching(false); share(el.value); };
       confDlg('📅 New production date '+fmt(nw)+'.\n\nStart it clean?\n'+
         '1. A copy of everything now goes to the 🗄 archive\n'+
         '2. Then Reset All: fresh orders ('+n+' lines), tender orders ('+nt+' lines), Loading sheet and tender sheet in the Excel\n\n'+
         'Cancel = only the date changes, nothing is cleared.', async ()=>{
         toast('⏳ Saving a copy to the archive...','ok');
-        let ok=true;
-        if(n||nt){ try{ ok=await ARC.snapshot(); }catch(e){ ok=false; } }
-        if(!ok){ toast('✗ Not reset: the copy could not be saved to the archive. Try 🗑 Reset All again when OneDrive works','err'); return; }
-        if(await _resetAllNow()) toast('📅 '+fmt(nw)+' started clean','ok');
-      });
+        try{
+          let ok=true;
+          if(n||nt){ try{ ok=await ARC.snapshot(); }catch(e){ ok=false; } }
+          if(!ok){ toast('✗ Not reset: the copy could not be saved to the archive. Try 🗑 Reset All again when OneDrive works','err'); return; }
+          if(await _resetAllNow()) toast('📅 '+fmt(nw)+' started clean','ok');
+        }finally{ done(); }                              // now the new date goes to every device, and its orders come in
+      }, done);                                          // Cancel: only the date changes
     },900);
   });
 })();
@@ -7373,8 +7385,10 @@ function esc(s){return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
 function esc2(s){return String(s).replace(/"/g,'&quot;');}
 let _tt;
 function toast(msg,type=''){const el=document.getElementById('toast');el.textContent=msg;el.className='toast on'+(type?' '+type:'');clearTimeout(_tt);_tt=setTimeout(()=>el.classList.remove('on'),2500);}
-function confDlg(msg,cb){document.getElementById('confMsg').textContent=msg;document.getElementById('confOv').classList.add('on');document.getElementById('confYes').onclick=()=>{closeConf();cb();};}
-function closeConf(){document.getElementById('confOv').classList.remove('on');}
+let _confNo=null;            // optional "Cancel" callback of the open dialog
+function confDlg(msg,cb,onNo){const prev=_confNo;_confNo=null;if(prev)try{prev();}catch(e){}
+  _confNo=onNo||null;document.getElementById('confMsg').textContent=msg;document.getElementById('confOv').classList.add('on');document.getElementById('confYes').onclick=()=>{_confNo=null;closeConf();cb();};}
+function closeConf(){document.getElementById('confOv').classList.remove('on');const f=_confNo;_confNo=null;if(f)try{f();}catch(e){}}
 
 // ══ DRIVER ASSIGNMENT FROM TEXT ══
 function parseDriverAssignment(){
@@ -8407,6 +8421,7 @@ function sendDriversWhatsAppFromPage(){
   document.addEventListener('visibilitychange',()=>{ hiddenSince=document.hidden?Date.now():0; });
   function busyReason(){
     if(hold) return 'hold';
+    if(window.IAT_DAY_SWITCH) return 'new date';          // "start the new date clean?" not answered yet: import after the reset
     if(busyOps>0) return 'saving/printing';
     const away=hiddenSince&&Date.now()-hiddenSince>60000;      // window minimized / in the back for 1 min: nobody is editing or typing
     if(!away&&overlayOpen()) return 'editing';
