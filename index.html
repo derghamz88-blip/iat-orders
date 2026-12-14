@@ -9448,7 +9448,7 @@ function trCalc(){
   const inp=calc.defrost+calc.chem+calc.water+open+ret+manIn;
   const out=ordersKg+manOrderKg+trim+close+manOut;
   const diff=out-inp, pct=inp?diff/inp*100:0;
-  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed,ordsAll};
+  return {i,man,calc,prods,ords,ordersKg,manOrderKg,manOut,manIn,open,ret,close,trim,waste,inp,out,diff,pct,afterWaste:diff+waste,pctW:inp?(diff+waste)/inp*100:0,orderCount:ords.length,removed,ordsAll,startTot:open+ret};
 }
 function trVerdict(diff,pct){
   const z=Math.abs(pct)<0.05, c=z?'var(--muted)':(diff<0?'var(--red)':'var(--teal)');
@@ -9470,7 +9470,9 @@ function trRender(){
     +line('After defrost (10 kg per carton)',trF(c.defrost)+' kg')+line('Chemical (1.4 kg per machine)',trF(c.chem)+' kg')+line('Water (20 kg per machine)',trF(c.water)+' kg')
     +line('<b>Into the tenderizer</b>','<b>'+trF(c.defrost+c.chem+c.water)+' kg</b>')+`</div>`,'var(--amber)');
   h+=card('2 · Balances, returns, trimming (typed by you, kg)',
-    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (added at start)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`,'var(--blue2)');
+    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (kg, added to the start balance)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`
+    +`<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--s2);font-size:.74rem;display:flex;justify-content:space-between;gap:8px"><span style="color:var(--muted)">Balance to start the day${r.ret>0?` = ${trF(r.open)} + returns ${trF(r.ret)}`:''}</span><b style="color:var(--teal)">${trF(r.startTot)} kg</b></div>`
+    +`<div style="font-size:.6rem;color:var(--muted);margin-top:4px">Type the returns here only - do not add them to the balance at start yourself (they would count twice).</div>`,'var(--blue2)');
   const sums=r.prods.map(p=>`<tr><td style="padding:3px 0">${trEsc(p.name)}</td><td style="text-align:right">${p.ords.size}</td><td style="text-align:right">${trF(p.qty)}</td><td style="text-align:right"><b>${trF(p.kg)}</b></td></tr>`).join('');
   const qIn=l=>`<div style="display:flex;align-items:center;gap:6px;padding:2px 0 2px 22px;font-size:.7rem"><span style="flex:1;color:${l.q>0?'var(--txt)':'var(--muted)'}">${trEsc(l.p)}${l.edited?` <span style="color:var(--amber);font-size:.6rem">was ${trF(l.q0)}</span>`:''}</span><input type="number" step="0.1" inputmode="decimal" value="${trEsc(l.q)}" onchange="trQty('${trEnc(l.lk)}',this.value)" style="width:70px;background:var(--s2);color:var(--amber);border:1px solid ${l.edited?'var(--amber)':'var(--b2)'};border-radius:6px;padding:4px;font-size:.74rem;text-align:right"/></div>`;
   const isEd=o=>_trEditQ||_trEditOne===o.key;
@@ -9550,7 +9552,7 @@ function trSplitOut(d){
 function trTextPresent(){
   const d=trPresentData(), r=d.r, o=trSplitOut(d), L=[];
   L.push('📈 *Tender report* — '+trDay(),'');
-  L.push('Balance at start: '+trF(r.open)+' kg','Cartons used: '+trF(d.n)); if(r.calc.chem>0) L.push('Chemical used: '+trF(r.calc.chem)+' kg'); if(r.ret>0) L.push('Returns: '+trF(r.ret)+' kg');
+  L.push('Balance at start: '+trF(r.startTot)+' kg'+(r.ret>0?` (${trF(r.open)} + returns ${trF(r.ret)})`:''),'Cartons used: '+trF(d.n)); if(r.calc.chem>0) L.push('Chemical used: '+trF(r.calc.chem)+' kg');
   L.push('',`*Orders (${d.ords.length}):*`);
   const isKgP=n=>/^\s*kg\s*$/i.test(String(n));
   d.ords.forEach(x=>{ L.push(`${x.num===''?'•':'#'+x.num} *${x.customer}* — ${trF(x.kg)} kg`); (x.lines||[]).forEach(l=>L.push(isKgP(l.p)?`      ${trF(l.q)} kg`:`      ${l.p}: ${trF(l.q)} trays = ${trF(l.kg)} kg`)); });
@@ -9600,7 +9602,7 @@ function trPresentDoc(print){
   </style></head><body><div class="sheet">
   <div class="top">
    <div class="band"><div><h1>Tender Report</h1><div class="d">IAT Trading · ${e(trDay())}</div></div><div class="tag">Daily summary</div></div>
-   <div class="tiles"><div class="tile t5"><small>Balance at start</small><b>${trF(r.open)}</b> kg</div><div class="tile t1"><small>Cartons used</small><b>${trF(d.n)}</b></div>${r.calc.chem>0?`<div class="tile t6"><small>Chemical used</small><b>${trF(r.calc.chem)}</b> kg</div>`:''}${r.ret>0?`<div class="tile t3"><small>Returns</small><b>${trF(r.ret)}</b> kg</div>`:''}<div class="tile t2"><small>Orders</small><b>${N}</b></div></div>
+   <div class="tiles"><div class="tile t5"><small>Balance at start</small><b>${trF(r.startTot)}</b> kg${r.ret>0?`<div style="font-size:.7em;color:#6b7a8c">${trF(r.open)} + returns ${trF(r.ret)}</div>`:''}</div><div class="tile t1"><small>Cartons used</small><b>${trF(d.n)}</b></div>${r.calc.chem>0?`<div class="tile t6"><small>Chemical used</small><b>${trF(r.calc.chem)}</b> kg</div>`:''}<div class="tile t2"><small>Orders</small><b>${N}</b></div></div>
    <h2>Customers</h2>${ordersHtml}
   </div>
   <div class="bottom">
