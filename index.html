@@ -4106,9 +4106,12 @@ function _drvMapRenameCust(){                        // customer renamed (Odoo n
 // ══ USUAL DRIVER SUGGESTIONS ══
 // From the archive (OneDrive IAT_archive/): for each day, the newest snapshot that has drivers on its orders.
 // Per customer: on how many days each driver took him. Read on this device once a day (in the background),
-// kept here in iat_drvhist (last 45 days). Only drivers in today's list are suggested.
+// kept here in iat_drvhist2 (last 45 days). Only drivers in today's list are suggested.
+// 2026-12-14: tender orders ("X tender") count too, and each day joins its last 4 snapshots (newest driver of each
+// customer wins): before, the newest snapshot alone was used even when it was saved in the middle of assigning,
+// so customers like UN Barsha Mall could miss days. Days from the last 3 days are read again each day.
 const DRVHIST={
-  KEY:'iat_drvhist', DAYS:45, busy:false, tried:0, _ix:null, _ixOf:'',
+  KEY:'iat_drvhist2', DAYS:45, busy:false, tried:0, _ix:null, _ixOf:'',
   get(){ const h=LS.get(this.KEY,null); return (h&&h.days)?h:{built:'',days:{}}; },
   index(){                                   // customer (today's name, lower case) -> {tot: days seen, cnt: {driver: days}}
     const raw=localStorage.getItem(this.KEY)||'';
@@ -4117,7 +4120,7 @@ const DRVHIST={
     Object.values(h.days).forEach(day=>{
       const done=new Set();
       Object.keys(day||{}).forEach(c=>{
-        const k=String(_renC(c)).toLowerCase().trim(), dv=day[c];
+        const k=_drvHistKey(c), dv=day[c];
         if(!dv||done.has(k)) return; done.add(k);
         const e=ix.get(k)||{tot:0,cnt:{}}; e.tot++; e.cnt[dv]=(e.cnt[dv]||0)+1; ix.set(k,e);
       });
@@ -4125,7 +4128,7 @@ const DRVHIST={
     this._ix=ix; this._ixOf=raw; return ix;
   },
   stats(cust){
-    const e=this.index().get(String(cust||'').toLowerCase().trim())||{tot:0,cnt:{}};
+    const e=this.index().get(_drvHistKey(cust))||{tot:0,cnt:{}};
     const tot=e.tot, cnt=e.cnt;
     const list=Object.entries(cnt).filter(([d])=>drivers.includes(d)).map(([d,n])=>({d,n})).sort((a,b)=>b.n-a.n);
     return {tot,list};
@@ -4146,19 +4149,21 @@ const DRVHIST={
       const byDate={};
       names.filter(n=>/^\d{4}-\d{2}-\d{2}_.*\.json$/i.test(n)).sort().reverse().forEach(n=>{ const d=n.slice(0,10); (byDate[d]=byDate[d]||[]).push(n); });
       const dates=Object.keys(byDate).sort().reverse().slice(0,this.DAYS);
-      const yest=new Date(Date.now()-864e5).toISOString().slice(0,10);
+      const keepBefore=new Date(Date.now()-3*864e5).toISOString().slice(0,10);
       const days={};
       for(const d of dates){
-        if(h.days[d]&&d<yest){ days[d]=h.days[d]; continue; }      // old days don't change: keep what was read
-        for(const n of byDate[d].slice(0,4)){
+        if(h.days[d]&&d<keepBefore){ days[d]=h.days[d]; continue; }      // old days don't change: keep what was read
+        const m={};
+        for(const n of byDate[d].slice(0,4)){                           // newest first: a customer keeps the newest driver he had that day
           try{
             const r=await fetch(G+'/'+encodeURIComponent(n)+':/content',{headers:{Authorization:'Bearer '+t}});
             if(!r.ok) continue;
-            const b=await r.json(), m={};
-            (b.orders||[]).forEach(o=>{ if(o&&o.customer&&o.driver&&!o.isTender&&!(o.customer in m)) m[o.customer]=o.driver; });
-            if(Object.keys(m).length){ days[d]=m; break; }
+            const b=await r.json(), f={};
+            (b.orders||[]).forEach(o=>{ if(o&&o.customer&&o.driver&&!(o.customer in f)) f[o.customer]=o.driver; });   // fresh and tender rows
+            Object.keys(f).forEach(c=>{ if(!(c in m)) m[c]=f[c]; });
           }catch(e){}
         }
+        if(Object.keys(m).length) days[d]=m;
       }
       LS.set(this.KEY,{built:today,days});
       try{ if((document.querySelector('.page.on')||{}).id==='pg-drivers'){ if(drvBoardView) renderDrvBoard(); else renderDriversPage(); } }catch(e){}
@@ -4166,6 +4171,10 @@ const DRVHIST={
     finally{ this.busy=false; }
   }
 };
+function _drvHistKey(c){                    // today's name, lower case; "X tender" keeps " tender" after the rename
+  const s=String(c||'').trim(), m=/^(.*?)\s+tender$/i.exec(s);
+  return (m?String(_renC(m[1])).trim()+' tender':String(_renC(s)).trim()).toLowerCase().replace(/\s+/g,' ');
+}
 function drvHintHtml(cust,cur,small){
   const s=DRVHIST.top(cust); if(!s||s.d===cur) return '';
   return `<button onclick="event.stopPropagation();setCustDriver('${esc(cust)}','${esc(s.d)}');drvRerender();toast('✓ → ${esc(s.d)}','ok')" ontouchstart="event.stopPropagation()" title="usually ${esc2(s.d)}: ${s.n} of ${s.tot} days"
