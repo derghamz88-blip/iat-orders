@@ -9786,9 +9786,13 @@ async function trLoadDay(d){
       }
     }
     const i=Object.assign({open:''},LS.get('iat_tr_in_'+d,{})||{});
-    if(String(i.open)===''&&!_trOpenTried[d]){ _trOpenTried[d]=1;           // balance at start = end balance of the last report before
+    // Balance at start = balance at end of the day before (or the last earlier report, up to 10 days back).
+    // It follows that day: if its end balance is changed later, this start changes too - until you type the start by hand.
+    if((String(i.open)===''||i.openFrom)&&Date.now()-(_trOpenTried[d]||0)>60000){ _trOpenTried[d]=Date.now();
       for(let k=1;k<=10;k++){ const pd=trPrevDay(d,k), pr=await TDAY.getJ(pd+'_report',t).catch(()=>null);
-        if(pr&&pr.in&&String(pr.in.close==null?'':pr.in.close)!==''){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); LS.set(trTsKey(d),Date.now()); trPushDay(d); break; } }
+        if(pr&&pr.in&&String(pr.in.close==null?'':pr.in.close)!==''){
+          if(String(i.open)!==String(pr.in.close)||i.openFrom!==pd){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); LS.set(trTsKey(d),Date.now()); trPushDay(d); }
+          break; } }
     }
   }catch(e){ _trDaySt[d]='⚠ Could not read '+d+' from OneDrive: '+(e.message||e); }
   if(seq===_trLoadSeq&&trDay()===d){ trOrdSync(); trRender(); }
