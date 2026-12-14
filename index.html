@@ -9735,6 +9735,7 @@ function trTouch(){                                 // something was typed for t
   clearTimeout(_trPushT[d]); _trPushT[d]=setTimeout(()=>trPushDay(d),1500);
 }
 async function trPushDay(d){
+  clearTimeout(_trPushT[d]); _trPushT[d]=null;
   if(window.IAT_ARCHIVE) return;
   try{ const t=await TDAY.tok(false); await TDAY.putJ(d+'_report',trPackDay(d),t); _trDaySt[d]='☁ Report of '+d+' saved '+new Date().toTimeString().slice(0,5); }
   catch(e){ _trDaySt[d]='⚠ Report not saved to OneDrive yet ('+(e.message||e)+') - it is kept on this device'; }
@@ -9754,7 +9755,16 @@ async function trFromBackupFile(d,t){              // the 📂 Backup file of th
   return true;
 }
 function trPrevDay(d,k){ const x=new Date(d+'T12:00:00'); x.setDate(x.getDate()-k); return x.toISOString().slice(0,10); }
-let _trLoadSeq=0;
+let _trLoadSeq=0; const _trOpenTried={};
+// T.Report open: every 30 s (and when the app comes back) take what other devices typed, so all devices show the same report
+function trRefreshIfOpen(){
+  const pg=document.getElementById('pg-treport'); if(!pg||!pg.classList.contains('on')||document.visibilityState!=='visible'||window.IAT_ARCHIVE) return;
+  const a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&pg.contains(a)) return;   // not while typing
+  if(_trPushT[trDay()]) return;                                                                                // own change still on its way
+  trLoadDay(trDay());
+}
+setInterval(trRefreshIfOpen,30000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') setTimeout(trRefreshIfOpen,800); });
 async function trLoadDay(d){
   const seq=++_trLoadSeq; let t;
   try{ t=await TDAY.tok(false); }catch(e){                               // OneDrive needs a sign-in tap: say so instead of showing nothing
@@ -9766,6 +9776,7 @@ async function trLoadDay(d){
       LS.set('iat_tr_file_'+d,rep.file||null); if(rep.ord) LS.set('iat_tr_orders_'+d,rep.ord);
       LS.set(trTsKey(d),trNum(rep.ts)); if(_trOrdDay===d) _trOrdDay='';
     }
+    else if(LS.get(trTsKey(d),0)>(rep?trNum(rep.ts):0)) trPushDay(d);       // typed here but not on OneDrive yet (offline / not signed in then): send it now
     const cur=LS.get('iat_tr_orders_'+d,null);
     if(!LS.get('iat_tr_file_'+d,null)&&(!cur||cur.src==='day')){             // no own choice for this date -> the day's saved orders
       const day=await TDAY.getJ(d,t);
@@ -9775,7 +9786,7 @@ async function trLoadDay(d){
       }
     }
     const i=Object.assign({open:''},LS.get('iat_tr_in_'+d,{})||{});
-    if(String(i.open)===''){                                                 // balance at start = end balance of the last report before
+    if(String(i.open)===''&&!_trOpenTried[d]){ _trOpenTried[d]=1;           // balance at start = end balance of the last report before
       for(let k=1;k<=10;k++){ const pd=trPrevDay(d,k), pr=await TDAY.getJ(pd+'_report',t).catch(()=>null);
         if(pr&&pr.in&&String(pr.in.close==null?'':pr.in.close)!==''){ i.open=pr.in.close; i.openFrom=pd; LS.set('iat_tr_in_'+d,i); LS.set(trTsKey(d),Date.now()); trPushDay(d); break; } }
     }
