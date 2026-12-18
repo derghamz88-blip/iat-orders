@@ -2908,7 +2908,9 @@ function delCust(c,date,num){
     toast('✓ Removed','ok');
   });
 }
-function clearAll(){if(!orders.length)return;confDlg('Clear all orders?',()=>{orders=[];saveOrders();renderOrders();updateBadges();toast('Cleared','ok');});}
+function clearAll(){if(!orders.length)return;const k0=_newDayKeep();confDlg('Clear all orders?'+_keptLine({...k0,n:new Set(k0.fresh.map(r=>r.waId||r.twa)).size},'fresh'),()=>{
+  const k=_newDayKeep(); _renumFresh(k.fresh);      // WhatsApp orders already in for the date at the top stay (see _newDayKeep)
+  orders=k.fresh;saveOrders();renderOrders();updateBadges();toast(k.fresh.length?'Cleared - kept '+new Set(k.fresh.map(r=>r.waId||r.twa)).size+' WhatsApp order(s) for '+k.day.split('-').reverse().join('/'):'Cleared','ok');});}
 function updateBadges(){
   // ✅ عدد الأوردرات الكلي (عدد الـ nums الفريدة)
   const uniqueNums=new Set(orders.map(o=>o.num||0)).size;
@@ -3614,22 +3616,54 @@ async function _clearTenderSheetInner(token, fileId){
   await fetch(base+`tender%20order/range(address='BB5:BB1000')/clear`,{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({applyTo:'Contents'})});
 }
 
+
+// ══ Clear / Reset never wipe the WhatsApp orders that already came for the date at the top ══
+// 18/12 15:59: the date went to 19/12 while the 18th's orders were still in the list, the device that runs the orders
+// imported the 15 orders waiting for the 19th within seconds, then 🗑 Reset All (meant for the 18th) wiped them too.
+// They were marked "imported", so they never came back. Now Clear / Reset keep every WhatsApp order whose delivery
+// date is the header date and number them again from 1 (as if they had come after the reset). A hand-typed order,
+// or one for another date, is cleared as before. To remove one of the kept orders, delete it by hand.
+function _waDayOf(r){
+  const id=r&&(r.waId||r.twa); if(!id) return '';
+  if(r.day) return r.day;
+  try{ return (typeof window.iatWaDay==='function'&&window.iatWaDay(id))||''; }catch(e){ return ''; }
+}
+function _newDayKeep(){                         // -> {day, fresh:[rows of orders], tender:[rows of tenderOrders], n: WhatsApp messages}
+  const day=(document.getElementById('orderDate')||{}).value||'';
+  if(window.IAT_ARCHIVE||!/^\d{4}-\d{2}-\d{2}$/.test(day)) return {day,fresh:[],tender:[],n:0};
+  const fresh=(orders||[]).filter(r=>_waDayOf(r)===day), tender=(tenderOrders||[]).filter(r=>_waDayOf(r)===day);
+  const n=new Set([...fresh,...tender].map(r=>r.waId||r.twa)).size;
+  return {day,fresh,tender,n};
+}
+function _keptLine(k,what){
+  return k.n?'\n\n✓ KEPT: '+k.n+' WhatsApp order(s) for '+k.day.split('-').reverse().join('/')+' (the date at the top) that came in already'+(what?' ('+what+')':'')+'. To remove one of them, delete it by hand.':'';
+}
+function _renumFresh(rows){                     // fresh numbers 1,2,3... in the order they had
+  const m=new Map(); [...new Set(rows.map(r=>r.num||0))].sort((a,b)=>a-b).forEach((v,i)=>m.set(v,i+1));
+  rows.forEach(r=>{ r.num=m.get(r.num||0); });
+}
+function _renumTender(rows,merged){             // tender numbers 1,2,3... (tender list + tender lines already in Orders)
+  const m=new Map(); [...new Set([...rows.map(r=>r.num||0),...merged.map(r=>r.tNum||0)])].sort((a,b)=>a-b).forEach((v,i)=>m.set(v,i+1));
+  rows.forEach(r=>{ r.num=m.get(r.num||0); }); merged.forEach(r=>{ r.tNum=m.get(r.tNum||0); });
+}
 function resetAll(){
-  confDlg('Reset ALL?\n• Fresh orders\n• Tender orders\n• Loading sheet\n• Tender sheet', ()=>_resetAllNow());
+  confDlg('Reset ALL?\n• Fresh orders\n• Tender orders\n• Loading sheet\n• Tender sheet'+_keptLine(_newDayKeep()), ()=>_resetAllNow());
 }
 async function _resetAllNow(){
     try{
       toast('⏳ Resetting...','ok');
 
-      // 1. clearAll
-      orders=[];
+      // 1. clearAll (the WhatsApp orders already in for the date at the top stay, numbered from 1)
+      const keep=_newDayKeep();
+      _renumFresh(keep.fresh); _renumTender(keep.tender,keep.fresh.filter(r=>r.isTender));
+      orders=keep.fresh;
       saveOrders();
       renderOrders();
       updateBadges();
 
       // 2. clearAllTender
-      tenderOrders=[];
-      LS.set('iat_to',[]);
+      tenderOrders=keep.tender;
+      LS.set('iat_to',tenderOrders);
       renderTQtyPage();
       renderTOrdersPage();
       renderTenderViewList();
@@ -3663,7 +3697,7 @@ async function _resetAllNow(){
       if(!r2.ok){const e=await r2.text();throw new Error('Tender: '+e);}
       await fetch(base+`tender%20order/range(address='BB5:BB1000')/clear`,{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({applyTo:'Contents'})});
 
-      toast('✓ Reset All done!','ok');
+      toast('✓ Reset All done!'+(keep.n?' Kept '+keep.n+' WhatsApp order(s) for '+keep.day.split('-').reverse().join('/')+' - ☁ Save to put them in the Excel':''),'ok');
       return true;
     }catch(e){
       toast('Error: '+e.message,'err');
@@ -3701,7 +3735,7 @@ async function _resetAllNow(){
       confDlg('📅 New production date '+fmt(nw)+'.\n\nStart it clean?\n'+
         '1. A copy of everything now goes to the 🗄 archive\n'+
         '2. Then Reset All: fresh orders ('+n+' lines), tender orders ('+nt+' lines), Loading sheet and tender sheet in the Excel\n\n'+
-        'Cancel = only the date changes, nothing is cleared.', async ()=>{
+        'Cancel = only the date changes, nothing is cleared.'+_keptLine(_newDayKeep()), async ()=>{
         toast('⏳ Saving a copy to the archive...','ok');
         try{
           let ok=true;
@@ -5354,11 +5388,13 @@ function shareCombinedImageWhatsApp(){
 
 
 function clearAllTender(){
-  confDlg('Clear ALL Tender orders & quantities?',()=>{
-    tenderOrders=[];
+  const k0=_newDayKeep();
+  confDlg('Clear ALL Tender orders & quantities?'+_keptLine({...k0,n:new Set(k0.tender.map(r=>r.waId)).size},'tender'),()=>{
+    const k=_newDayKeep(); _renumTender(k.tender,[]);   // WhatsApp tender orders already in for the date at the top stay
+    tenderOrders=k.tender;
     LS.set('iat_to',tenderOrders);
     renderTQtyPage();
-    toast('✓ Tender cleared','ok');
+    toast(k.tender.length?'✓ Tender cleared - kept '+new Set(k.tender.map(r=>r.waId)).size+' WhatsApp tender order(s) for '+k.day.split('-').reverse().join('/'):'✓ Tender cleared','ok');
   });
 }
 
@@ -5371,7 +5407,7 @@ function mergeTenderToOrders(){
   tenderOrders.forEach(o=>{
     if(!custNums.has(o.customer)){num++;custNums.set(o.customer,num);}
     const custName=(o.customer||'')+' tender';
-    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||''});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
+    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||''});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
   });
   saveOrders();
   toast(`✓ ${tenderOrders.length} rows added to Orders`,'ok');
@@ -8522,6 +8558,8 @@ function sendDriversWhatsAppFromPage(){
     return r=>{ const k=nameKey(r.customer)+'||'+r.poKey; return refs.get(k)||rank.get(k)||''; };   // real PO number if the message had one, else 1,2,3
   }
   window.iatBBFor=buildBB;
+  // delivery date of a WhatsApp message (for rows imported before they kept their own "day")
+  window.iatWaDay=id=>{ const o=(curList||[]).find(x=>x&&x.id===id); return o&&isDate(o.delivery_date)?o.delivery_date:''; };
   setInterval(()=>{ try{stampPO();}catch(e){} },4000);
   function dupTender(cust,out){
     const pool=tenderOrders.filter(x=>nameKey(x.customer)===nameKey(cust)&&!x.waId).map(x=>({p:x.product,q:Number(x.qty)}));
@@ -8561,10 +8599,10 @@ function sendDriversWhatsAppFromPage(){
     const num=orders.reduce((m,x)=>Math.max(m,x.num||0),0)+1;
     const prev=new Set(orders.filter(x=>x.customer===cust).map(x=>x.num));
     const orderCount=prev.size>0?prev.size+1:0;
-    const po=poAssign(cust,'FRESH',o);
+    const po=poAssign(cust,'FRESH',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
     items.forEach((it,i)=>{
       const note=[(i===0&&orderCount>=2)?('order '+orderCount):'',it.note||''].filter(Boolean).join(' · ');
-      orders.push({customer:it.customer,product:it.product,qty:it.qty||1,size:it.size||'',note,num,driver:'',waId:o.id||'',poKey:po.poKey,poTs:po.poTs,poRef:po.poRef});
+      orders.push({customer:it.customer,product:it.product,qty:it.qty||1,size:it.size||'',note,num,driver:'',waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef});
       if(it._rawP&&it._rawP!==it.product&&typeof learnSave==='function') learnSave('p',it._rawP,it.product);
     });
     saveOrders();renderOrders();updateBadges();
@@ -8604,8 +8642,8 @@ function sendDriversWhatsAppFromPage(){
     let maxNum=tenderOrders.reduce((mx,x)=>Math.max(mx,x.num||0),0);
     const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
     if(!nums.has(cust)){maxNum++;nums.set(cust,maxNum);}
-    const po=poAssign(cust,'TENDER',o);
-    out.forEach(it=>tenderOrders.push({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',poKey:po.poKey,poTs:po.poTs,poRef:po.poRef}));
+    const po=poAssign(cust,'TENDER',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
+    out.forEach(it=>tenderOrders.push({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef}));
     LS.set('iat_to',tenderOrders);
     if(typeof renderTOrdersPage==='function') renderTOrdersPage();
     if(typeof renderTenderOrdersList==='function') renderTenderOrdersList();
