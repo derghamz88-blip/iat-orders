@@ -3631,7 +3631,8 @@ function _waDayOf(r){
 function _newDayKeep(){                         // -> {day, fresh:[rows of orders], tender:[rows of tenderOrders], n: WhatsApp messages}
   const day=(document.getElementById('orderDate')||{}).value||'';
   if(window.IAT_ARCHIVE||!/^\d{4}-\d{2}-\d{2}$/.test(day)) return {day,fresh:[],tender:[],n:0};
-  const fresh=(orders||[]).filter(r=>_waDayOf(r)===day), tender=(tenderOrders||[]).filter(r=>_waDayOf(r)===day);
+  const X=window.IAT_RO_KEEP, xs=r=>X&&X.has([r.num,r.customer,r.product,r.qty,r.waId||'',r.tNum||''].join('|'));   // rows the daily rollover must not clear (see ROLL below)
+  const fresh=(orders||[]).filter(r=>_waDayOf(r)===day||xs(r)), tender=(tenderOrders||[]).filter(r=>_waDayOf(r)===day||xs(r));
   const n=new Set([...fresh,...tender].map(r=>r.waId||r.twa)).size;
   return {day,fresh,tender,n};
 }
@@ -3724,6 +3725,7 @@ async function _resetAllNow(){
   const switching=v=>{ window.IAT_DAY_SWITCH=v; clearTimeout(swT); if(v) swT=setTimeout(()=>{ window.IAT_DAY_SWITCH=false; share(el.value); },10*60000); };
   el.addEventListener('change',()=>{
     if(window.IAT_ARCHIVE) return;
+    if(window.IAT_RO_RUN){ from=el.value; return; }        // the 10:00 daily rollover moves the date itself (no question)
     if(/^\d{4}-\d{2}-\d{2}$/.test(el.value||'')&&el.value>(from||'')) switching(true);   // at once: the dialog opens only after the pause below
     clearTimeout(t);
     t=setTimeout(()=>{                                   // wait a moment: typing a date on the laptop changes it more than once
@@ -8966,6 +8968,158 @@ function sendDriversWhatsAppFromPage(){
   }
   window.__iatFixApply=fixApply;
   setTimeout(fixTick,5000); setInterval(fixTick,60000);
+
+  // ══ 🌅 DAILY ROLLOVER at 10:00 Dubai (ROLL) ══
+  // Only the RUNNER (the laptop, see "who runs the orders") does it, once. Order of work, each step must succeed before the next:
+  //   1. archive: full copy -> IAT_archive/<date>_<time>.json AND IAT_daily/<finished day>.json, read back + compared with what was sent
+  //   2. Excel: production.xlsm is COPIED (never touched) to production_<finished day>.xlsm in the OneDrive root, copy checked
+  //      (+ the tender orders of that day are kept for the T.Report, same as 📂 Backup)
+  //   3. only then: the date at the top moves to the next production day and Reset All starts it clean. Kept (never cleared):
+  //      WhatsApp orders already in for the new date, orders not printed yet, and Fresh orders of today that came after 10:00.
+  // Any failure in 1-2 = nothing is cleared, the date stays, a red alert shows, and a note is written to OneDrive iat_rollover.json.
+  // App closed at 10:00 -> it runs when the app opens next (same rules, so nothing unprinted is lost).
+  const RO_FILE='iat_rollover.json', RO_MIN=10*60;
+  const dxbNow=()=>new Date(Date.now()+4*3600*1000);                       // UTC fields of this date = Dubai clock
+  const dxbToday=()=>dxbNow().toISOString().slice(0,10);
+  const dxbMinutes=()=>{ const d=dxbNow(); return d.getUTCHours()*60+d.getUTCMinutes(); };
+  const addDays=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+  const roP2=n=>String(n).padStart(2,'0');
+  let roBusy=false;
+  function roTarget(){                                                    // -> {from,to,late} or null when nothing to do
+    const H=hdrDate(); if(!isDate(H)) return null;
+    const T=dxbToday(), m=dxbMinutes();
+    const to=m>=RO_MIN?addDays(T,1):T;
+    if(H>=to) return null;
+    return {from:H,to,late:m>=RO_MIN+30||H<T};
+  }
+  function roUnprinted(){                                                 // rows still waiting to be printed (never cleared by the rollover)
+    const s=apGet(); if(!s) return {fresh:[],tender:[]};
+    const man=r=>(s.man||[]).some(x=>nOf(r)>=x[0]&&nOf(r)<=x[1]);
+    return {
+      fresh:orders.filter(o=>!o.isTender&&nOf(o)>s.pf&&!man(o)),
+      tender:tenderOrders.filter(o=>o.waId?!(s.pids||[]).includes(o.waId):nOf(o)>s.pt)
+    };
+  }
+  const roSig=r=>[r.num,r.customer,r.product,r.qty,r.waId||'',r.tNum||''].join('|');
+  async function roPut(path,obj,t){
+    const r=await fetch(G+path+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(obj)});
+    if(!r.ok) throw new Error('upload '+path+' '+r.status);
+  }
+  async function roGetJ(path,t){
+    const r=await fetch(G+path+':/content',{headers:{Authorization:'Bearer '+t},cache:'no-store'});
+    if(!r.ok) throw new Error('read back '+path+' '+r.status);
+    return JSON.parse((await r.text()).replace(/^\uFEFF/,''));
+  }
+  async function roArchive(from,t){
+    const backup=buildBackupObj();
+    backup.rollover={day:from,at:new Date().toISOString(),dev:DEV};
+    const nO=backup.orders.length, nT=backup.tenderOrders.length;
+    if(!nO&&!nT) return {nO,nT,skipped:true};
+    const d=new Date(), name=d.getFullYear()+'-'+roP2(d.getMonth()+1)+'-'+roP2(d.getDate())+'_'+roP2(d.getHours())+'-'+roP2(d.getMinutes());
+    const sOrd=JSON.stringify(backup.orders), sTen=JSON.stringify(backup.tenderOrders);
+    for(const path of ['IAT_archive/'+name+'.json','IAT_daily/'+from+'.json']){
+      await roPut(path,backup,t);
+      const back=await roGetJ(path,t);                                      // read it back and compare, not just "upload ok"
+      if(!back||back.version!==backup.version||!Array.isArray(back.orders)||!Array.isArray(back.tenderOrders)) throw new Error('archive copy is not valid ('+path+')');
+      if(back.orders.length!==nO||back.tenderOrders.length!==nT||JSON.stringify(back.orders)!==sOrd||JSON.stringify(back.tenderOrders)!==sTen) throw new Error('archive copy differs from the orders ('+path+')');
+    }
+    return {nO,nT,name};
+  }
+  async function roExcelCopy(from,t){
+    const name='production_'+from+'.xlsm';
+    const src=await fetch('https://graph.microsoft.com/v1.0/me/drive/root:/'+PRODUCTION_PATH,{headers:{Authorization:'Bearer '+t}});
+    if(!src.ok) throw new Error('production.xlsm not found ('+src.status+')');
+    const sj=await src.json();
+    const cp=await fetch('https://graph.microsoft.com/v1.0/me/drive/items/'+sj.id+'/copy?@microsoft.graph.conflictBehavior=replace',{
+      method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
+      body:JSON.stringify({parentReference:{path:'/drive/root:'},name})});
+    if(!(cp.status===202||cp.ok)) throw new Error('Excel copy refused ('+cp.status+')');
+    const mon=cp.headers.get('Location');
+    let ok=false;
+    for(let i=0;i<30&&!ok;i++){                                             // the copy runs on OneDrive's side: wait until it is finished
+      await new Promise(r=>setTimeout(r,3000));
+      if(mon){ try{ const m=await (await fetch(mon)).json(); if(m.status==='failed') throw new Error('Excel copy failed on OneDrive'); }catch(e){ if(/failed/.test(e.message)) throw e; } }
+      const r=await fetch('https://graph.microsoft.com/v1.0/me/drive/root:/'+name+'?select=id,size,lastModifiedDateTime',{headers:{Authorization:'Bearer '+t},cache:'no-store'});
+      if(r.ok){ const j=await r.json(); if(j.size>0&&j.size>=sj.size*0.9&&j.size<=sj.size*1.1+1024){ ok=true; } }
+    }
+    if(!ok) throw new Error('Excel copy '+name+' not found / wrong size after 90 s');
+    try{ if(typeof TDAY!=='undefined') await TDAY.fromBackup(from,sj.id,t); }catch(e){ console.warn('tender day',e); }
+    return name;
+  }
+  function roAlert(msg){
+    try{ toast('🌅 '+msg,'err'); }catch(e){}
+    let b=document.getElementById('roAlert');
+    if(!b){ b=document.createElement('div'); b.id='roAlert';
+      b.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:4000;background:#7f1d1d;color:#fff;border:2px solid #f87171;border-radius:12px;padding:10px 12px;font:600 .8rem/1.4 system-ui,sans-serif;display:flex;gap:10px;align-items:flex-start';
+      document.body.appendChild(b); }
+    b.innerHTML='<span style="flex:1;white-space:pre-wrap"></span><button style="background:#fff;color:#7f1d1d;border:0;border-radius:8px;padding:5px 10px;font-weight:800">OK</button>';
+    b.firstChild.textContent='🌅 Daily rollover: '+msg;
+    b.lastChild.onclick=()=>b.remove();
+  }
+  async function roMark(t,obj){ try{ await roPut(RO_FILE,Object.assign({dev:DEV,ts:Date.now()},obj),t); }catch(e){ console.warn('rollover note',e); } }
+  async function roRun(plan,manual){
+    if(roBusy) return; roBusy=true; window.IAT_RO_RUN=true; window.IAT_DAY_SWITCH=true;
+    const {from,to}=plan; let t=null, step='start';
+    try{
+      t=await tok(); if(!t) throw new Error('OneDrive sign-in needed (open ☁ once)');
+      const m0=await readJSON(RO_FILE,t).catch(()=>null);
+      if(m0&&m0.status==='running'&&m0.dev!==DEV&&Date.now()-(m0.ts||0)<10*60000) throw new Error('another device is doing it now');
+      if(m0&&m0.status==='done'&&m0.to>=to&&!manual){ return; }
+      await roMark(t,{status:'running',from,to});
+      step='archive';  const a=await roArchive(from,t);
+      step='excel';    const x=await roExcelCopy(from,t);
+      // everything is safe: now keep what must stay, then switch the date and start clean
+      step='clear';
+      const un=roUnprinted();
+      const T=dxbToday(), cutoff=Date.parse(T+'T10:00:00+04:00');
+      const sameDay=r=>!r.isTender&&r.day===T&&(r.poTs||0)>=cutoff;            // Fresh orders of today that came after 10:00
+      const keepX=new Set([...un.fresh,...un.tender,...orders.filter(sameDay)].map(roSig));
+      window.IAT_RO_KEEP=keepX;
+      const el=document.getElementById('orderDate');
+      el.value=to; el.dispatchEvent(new Event('change',{bubbles:true}));
+      const okReset=await _resetAllNow();
+      // numbering restarted: "printed up to" = just before the first kept row that was NOT printed (all kept rows were printed -> up to the last one)
+      try{
+        const s2=apGet();
+        if(s2){
+          const sg=r=>[r.customer,r.product,r.qty,r.waId||''].join('|'), unS=new Set(un.fresh.map(sg));
+          const fr=orders.filter(o=>!o.isTender), unp=fr.filter(o=>unS.has(sg(o))).map(nOf);
+          s2.pf=unp.length?Math.min(...unp)-1:maxN(fr);
+          apPut(s2);
+        }
+      }catch(e){ console.warn('rollover print state',e); }
+      LS.set('iat_date',to);
+      window.IAT_RO_KEEP=null;
+      const kept=(un.fresh.length+un.tender.length);
+      const msg='✓ '+from.split('-').reverse().join('/')+' archived ('+a.nO+'+'+a.nT+' lines) + '+x+' → '+to.split('-').reverse().join('/')+' started clean'+(okReset?'':' (Excel clear failed - clear it by hand)')+(kept?' · '+kept+' unprinted order(s) kept - print or delete them':'');
+      await roMark(t,{status:okReset?'done':'excel-clear-failed',from,to,archive:a.name||'',excel:x,orders:a.nO,tender:a.nT,keptUnprinted:kept});
+      toast('🌅 '+msg,okReset?'ok':'err');
+      if(!okReset) roAlert('The date moved and the orders were reset, but the Excel sheets were not cleared. Clear them by hand (Reset All).');
+    }catch(e){
+      window.IAT_RO_KEEP=null;
+      const n=(LS.get('iat_ro_fail',{key:'',n:0}));
+      LS.set('iat_ro_fail',{key:from+'>'+to,n:(n.key===from+'>'+to?n.n:0)+1,ts:Date.now()});
+      const why='step "'+step+'": '+(e.message||e);
+      roAlert('NOT done ('+why+'). Nothing was cleared and the date stays '+from.split('-').reverse().join('/')+'. I will try again in 10 minutes (3 times).');
+      if(t) await roMark(t,{status:'failed',from,to,step,error:String(e.message||e)});
+    }finally{
+      roBusy=false; window.IAT_RO_RUN=false; window.IAT_DAY_SWITCH=false; try{ paint('ok'); }catch(e){}
+    }
+  }
+  async function roTick(){
+    try{
+      if(window.IAT_ARCHIVE||roBusy||!runsHere()||apRunning) return;
+      const plan=roTarget(); if(!plan) return;
+      const f=LS.get('iat_ro_fail',{key:'',n:0});
+      if(f.key===plan.from+'>'+plan.to&&(f.n>=3||Date.now()-(f.ts||0)<10*60000)) return;
+      const br=busyReason();
+      const late=dxbMinutes()-RO_MIN>60||plan.late;
+      if(br&&!(late&&(br==='typing'||br==='editing'))) return;               // saving/printing, hold, date question: wait (typing/editing only waits the first hour)
+      await roRun(plan,false);
+    }catch(e){ console.warn('rollover tick',e); }
+  }
+  window.__iatRollover={plan:roTarget,run:()=>roRun(roTarget()||{from:hdrDate(),to:addDays(hdrDate(),1)},true),tick:roTick};
+  setTimeout(roTick,25000); setInterval(roTick,30000);
 
   // ══ 🖨 AUTO-PRINT (Save+Print All by itself, X minutes after the first NEW WhatsApp order) ══
   // Fresh: prints from (last printed + 1) to the newest order. Tender: same, separately. Manual Save+Print keeps working exactly as before.
