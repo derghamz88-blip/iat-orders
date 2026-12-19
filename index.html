@@ -6845,9 +6845,9 @@ const _frozenNote = (product, qty, line, notes) => {
   if (product !== 'Breast Frozen') return '';
   const ck = _frozenCtnKg(line); if (!ck) return '';
   const n = Number(qty) / ck;
-  // note = carton COUNT first, then in brackets what ONE carton weighs: "10 ctn (1 ctn = 12 kg)" ("12 kg ctn" beside the kg quantity was read as a weight)
-  if (/\d+\s*ctn/i.test(notes.filter(Boolean).join(' '))) return '(1 ctn = ' + ck + ' kg)';
-  return (Number.isInteger(n) ? n + ' ctn ' : 'ctn ') + '(1 ctn = ' + ck + ' kg)';
+  // note = carton COUNT first, then in brackets what ONE carton weighs: "10 ctn (12 kg)" ("12 kg ctn" beside the kg quantity was read as a weight)
+  if (/\d+\s*ctn/i.test(notes.filter(Boolean).join(' '))) return '(' + ck + ' kg)';
+  return (Number.isInteger(n) ? n + ' ctn ' : 'ctn ') + '(' + ck + ' kg)';
 };
 const _DRUMETTE = /drumm?ett?e?s?\b|drumttie/i;   // drumette = Wings + note "drumette" (same rule in the quotations app)
 const _lineXNote = raw => [/boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '', _DRUMETTE.test(String(raw || '')) ? 'drumette' : '', _lineFix('n', raw)].filter(Boolean).join(' · ');
