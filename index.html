@@ -2451,7 +2451,7 @@ function addTenderOrder(){
   if(existingNums.length){
     tNum=existingNums[0]; // نفس الرقم إذا الزبون موجود
   }else{
-    tNum=tenderOrders.reduce((m,o)=>Math.max(m,o.num||0),0)+1;
+    tNum=nextTenderNum()+1;   // cancelled numbers are never given again
   }
 
   tSelProds.forEach((d,p)=>{
@@ -2656,13 +2656,14 @@ function binRestore(k){
   confDlg('Put this cancelled order back in the list?',()=>{
     (e.fresh||[]).forEach(x=>orders.push(x.r)); (e.tender||[]).forEach(x=>tenderOrders.push(x.r));
     delete b[k]; LS.set('iat_cancel_bin',b);
-    saveOrders(); saveTenderOrders(); renderOrders(); try{ renderTenderOrdersList(); }catch(_){}
+    saveOrders(); saveTenderOrders(); renderOrders(); try{ renderTenderOrdersList(); }catch(_){} try{ renderTOrdersPage(); }catch(_){}
     toast('↩ Back in the list (same number)','ok');
   });
 }
-function cancelledCards(){
+function cancelledCards(kind){
+  kind=kind||'fresh';
   const g=new Map();
-  cancelBinRows('fresh').forEach(x=>{ const key=x.k+'|'+(x.r.num||0); if(!g.has(key)) g.set(key,{k:x.k,num:x.r.num||0,c:x.r.customer,rows:[]}); g.get(key).rows.push(x.r); });
+  cancelBinRows(kind).forEach(x=>{ const key=x.k+'|'+(x.r.num||0); if(!g.has(key)) g.set(key,{k:x.k,num:x.r.num||0,c:x.r.customer,rows:[]}); g.get(key).rows.push(x.r); });
   return [...g.values()].map(o=>({num:o.num,html:`<div class="cc" style="opacity:.55">
       <div class="cc-h"><span class="cc-name" style="text-decoration:line-through"><span style="color:var(--amber);font-family:var(--mono);font-weight:800;margin-right:6px">${o.num}</span>👤 ${esc(o.c)}</span>
         <span style="color:var(--red);font-weight:800;font-size:.7rem">❌ CANCELLED</span>
@@ -6124,7 +6125,8 @@ function renderTOrdersPage(){
   if(!el)return;
   const badge=document.getElementById('tOrdersBadge');
   if(badge)badge.textContent=tenderOrders.length||'0';
-  if(!tenderOrders.length){
+  const xCards=cancelledCards('tender');   // cancelled tender orders, struck through (12-19)
+  if(!tenderOrders.length&&!xCards.length){
     el.innerHTML='<div class="empty"><div class="ei">🏷</div><p>No tender orders yet.</p></div>';
     return;
   }
@@ -6136,7 +6138,7 @@ function renderTOrdersPage(){
     custMap.get(o.customer).push({...o,idx:i});
   });
 
-  el.innerHTML=[...custMap.entries()].map(([c,items])=>`
+  const live=[...custMap.entries()].map(([c,items])=>({num:items[0].num||0,html:`
     <div class="cc" style="border-color:rgba(251,191,36,.25)">
       <div class="cc-h" style="background:linear-gradient(90deg,rgba(251,191,36,.15),transparent);border-bottom-color:rgba(251,191,36,.2)">
         <span class="cc-name" style="display:flex;align-items:center;gap:4px;color:#fcd34d">
@@ -6162,7 +6164,8 @@ function renderTOrdersPage(){
           <span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:600;flex-shrink:0">trays</span>
           <input type="text" placeholder="Note" value="${o.note||''}" onchange="setTONote(${o.idx},this.value)" style="width:70px;padding:3px 5px;border:1px solid var(--b2);border-radius:4px;font-size:.65rem;background:var(--s1);color:var(--muted);outline:none"/>
         </div>`).join('')}
-    </div>`).join('');
+    </div>`}));
+  el.innerHTML=live.concat(xCards).sort((a,b)=>a.num-b.num).map(x=>x.html).join('');
 }
 
 // ── T.Orders CRUD ──
