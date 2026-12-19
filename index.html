@@ -5859,11 +5859,13 @@ const _learnNorm = m => { const o = {}; Object.keys(m || {}).forEach(k => { cons
 const _learnJunkC = k => /^\s*\d|\b(kg|kgs|ctn|ctns|carton|cartons|tray|trays|pcs)\b|^\s*[\[\)]|^\s*pack(aging|ing)?\b/i.test(String(k || ''));
 const _learnDropJunkC = m => { const o = {}; Object.keys(m || {}).forEach(k => { if (!_learnJunkC(k)) o[k] = m[k]; }); return o; };
 learnMap.c = _learnDropJunkC(_learnNorm(learnMap.c)); learnMap.p = _learnNorm(learnMap.p);
+let learnDrop = LS.get('iat_learn_drop', {c:[], p:[]}) || {c:[], p:[]};   // OneDrive iat_learn_drop.json: never saved, never used (unify 12-19)
+const _learnDropped = (type, key) => ((learnDrop && learnDrop[type]) || []).includes(key);
 function learnSave(type, raw, corrected) {
   if (!raw || !corrected || raw === corrected) return;
   if (type === 'c' && _learnJunkC(raw)) return;
   const key = _learnKey(raw);
-  if (!key) return;
+  if (!key || _learnDropped(type, key)) return;
   learnMap[type][key] = corrected;
   LS.set('iat_learn', learnMap);
   const pend = LS.get('iat_learn_new', {c:{}, p:{}}); (pend[type] = pend[type] || {})[key] = 1; LS.set('iat_learn_new', pend);
@@ -5872,6 +5874,7 @@ function learnSave(type, raw, corrected) {
 function learnLookup(type, raw) {
   if (type === 'c' && _learnJunkC(raw)) return null;
   const m = learnMap[type] || {};
+  if (_learnDropped(type, _learnKey(raw))) return null;
   const v = _renC(m[_learnKey(raw)] || m[String(raw || '').toLowerCase().trim()] || null);
   return (type === 'c' && v && _isRemovedCust(v)) ? null : v;
 }
@@ -8620,32 +8623,33 @@ function sendDriversWhatsAppFromPage(){
     const custLine=lines[ci].replace(/\btender\b/gi,'').replace(/in vacuum.*/gi,'').replace(/\(\s*\d+.*?\)/g,'').replace(/\([^)]*\)/g,'').trim();
     if(custLine.length<2) throw new Error('no customer name');
     const cust=learnLookup('c',custLine)||rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine;
-    const out=[];
+    const out=[], unread=[];
     for(const line of lines){
       const m=line.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
       if(!m) continue;                       // notes like "Vacuum bags 2 kg / pack"
       const qty=parseFloat(m[1]); if(!qty||qty>9999) continue;
       const rest=m[2], low=line.toLowerCase();
-      let product='';
+      let product='', tnote='';
       for(const p of tenderProds){ if(p!=='KG' && low.includes(p.toLowerCase())){product=p;break;} }
       if(!product){
         // same rule in the quotations app: the brand written wins (Chickenco if it says Chickenco), trays with a size and no brand = Zaki, kg = KG
         const isKG=/\b(kg|kgs)\b/i.test(line) && !/tray/i.test(line);
-        const g=rest.match(/\b(\d{3,4})\s*(?:gm|gr|g)\b/i)||rest.match(/\b(400|450|500)\b/);
+        const g=rest.match(/(?:^|\D)(\d{3,4})\s*(?:gm|gr|g)\b/i)||rest.match(/(?:^|\D)(400|450|500)(?!\d)/);   // "chickenco400gm" too (unify 12-19)
         const br=/chicken\s*-?\s*c[o0]|chickenko|chickelco/i.test(rest)?'Chickenco':/zaki/i.test(rest)?'Zaki':'';
-        if(isKG&&!br) product='KG';
+        if(isKG&&(!br||!g)){ product='KG'; if(br) tnote=br; }   // "2 kg tender chickenco" = KG + note (same in the quotations app)
         else if(g){const gr=parseInt(g[1]);product=[400,450,500].includes(gr)?(br||'Zaki')+' '+gr+'gr':(tenderProds.find(p=>p.includes(String(gr)))||('Tender '+gr+'gr'));}
       }
-      if(!product) throw new Error('cannot read "'+line+'"');
-      out.push({product,qty});
+      if(!product){ unread.push(line); continue; }   // one line not read does not drop the whole order: it goes on the order as a note (the quotations app asks #K)
+      out.push({product,qty,note:tnote});
     }
-    if(!out.length) throw new Error('no tender items parsed');
+    if(!out.length) throw new Error('no tender items parsed'+(unread.length?': cannot read "'+unread[0]+'"':''));
+    if(unread.length) out[0].note=[out[0].note,'⚠ not read: '+unread.join(' / ')].filter(Boolean).join(' · ');
     if(!force&&ageMin(o)>LATE_MIN&&dupTender(cust,out)) throw dupErr();
     let maxNum=tenderOrders.reduce((mx,x)=>Math.max(mx,x.num||0),0);
     const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
     if(!nums.has(cust)){maxNum++;nums.set(cust,maxNum);}
     const po=poAssign(cust,'TENDER',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
-    out.forEach(it=>tenderOrders.push({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef}));
+    out.forEach(it=>tenderOrders.push(Object.assign({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef},it.note?{note:it.note}:{})));
     LS.set('iat_to',tenderOrders);
     if(typeof renderTOrdersPage==='function') renderTOrdersPage();
     if(typeof renderTenderOrdersList==='function') renderTenderOrdersList();
@@ -8695,6 +8699,7 @@ function sendDriversWhatsAppFromPage(){
     try{
       const t=await tok(); if(!t) return;
       const rem=(await readJSON(LEARN_FILE,t))||{};
+      try{ const dr=await readJSON('iat_learn_drop.json',t); if(dr&&typeof dr==='object'){ learnDrop={c:(dr.c||[]).map(_learnKey),p:(dr.p||[]).map(_learnKey)}; LS.set('iat_learn_drop',learnDrop); } }catch(e){}
       const pend=LS.get('iat_learn_new',{c:{},p:{}});
       const out={c:{},p:{}}; let changed=false;
       for(const k of ['c','p']){
@@ -8702,6 +8707,7 @@ function sendDriversWhatsAppFromPage(){
         Object.keys((pend&&pend[k])||{}).forEach(x=>{ if(loc[x]) mine[x]=loc[x]; });
         out[k]=Object.assign({},loc,r,mine);       // the file wins, except a fix you just made here; nothing is lost
         if(k==='c') out[k]=_learnDropJunkC(out[k]); // product lines saved as customer names are dropped everywhere
+        ((learnDrop&&learnDrop[k])||[]).forEach(x=>{ delete out[k][x]; });   // corrections that must never come back (iat_learn_drop.json)
         for(const x in out[k]) if(r[x]!==out[k][x]){ changed=true; break; }
         if(Object.keys(r).length!==Object.keys(out[k]).length) changed=true;
       }
