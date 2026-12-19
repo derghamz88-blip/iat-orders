@@ -9108,7 +9108,9 @@ function sendDriversWhatsAppFromPage(){
       if(r.ok){ const j=await r.json(); if(j.size>0&&j.size>=sj.size*0.9&&j.size<=sj.size*1.1+1024){ ok=true; } }
     }
     if(!ok) throw new Error('Excel copy '+name+' not found / wrong size after 90 s');
-    try{ if(typeof TDAY!=='undefined') await TDAY.fromBackup(from,sj.id,t); }catch(e){ console.warn('tender day',e); }
+    // T.Report: keep ALL the tender lines of the day = the tender list + the tender lines already added to Orders (trAppRows).
+    // (19/12: TDAY.fromBackup read only the Excel "tender order" sheet, which held 1 of 18 lines -> the report showed 1 order)
+    try{ if(typeof TDAY!=='undefined'&&typeof trAppRows==='function'){ const rows=trAppRows(); if(rows.length&&await TDAY.snap(from,'backup',rows,false)) toast('📅 Tender orders of '+from+' kept for the T.Report ('+rows.length+' lines)','ok'); } }catch(e){ console.warn('tender day',e); }
     return name;
   }
   function roAlert(msg){
