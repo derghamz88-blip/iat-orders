@@ -9173,13 +9173,20 @@ function sendDriversWhatsAppFromPage(){
   }
   async function roTick(){
     try{
-      if(window.IAT_ARCHIVE||roBusy||!runsHere()||apRunning) return;
+      if(window.IAT_ARCHIVE||roBusy||!runsHere()) return;
       const plan=roTarget(); if(!plan) return;
       const f=LS.get('iat_ro_fail',{key:'',n:0});
       if(f.key===plan.from+'>'+plan.to&&(f.n>=3||Date.now()-(f.ts||0)<10*60000)) return;
-      const br=busyReason();
-      const late=dxbMinutes()-RO_MIN>60||plan.late;
-      if(br&&!(late&&(br==='typing'||br==='editing'))) return;               // saving/printing, hold, date question: wait (typing/editing only waits the first hour)
+      // what may hold it back, and for how long after 10:00 (19/12: it started only at 10:46): typing/editing 5 min, a running auto-print 15 min.
+      // "hold", "saving/printing" and the unanswered date question are checked at the start of the run: the archive comes first anyway.
+      const past=dxbMinutes()-RO_MIN, br=busyReason(), why=[];
+      if(apRunning&&past<15) why.push('auto-print running');
+      if(br&&!((br==='typing'||br==='editing')&&(past>=5||plan.late))) why.push(br);
+      if(why.length){
+        const k=plan.from+'>'+plan.to+'|'+why.join(',');
+        if(LS.get('iat_ro_wait','')!==k){ LS.set('iat_ro_wait',k); try{ const t=await tok(); if(t) await roMark(t,{status:'waiting',from:plan.from,to:plan.to,why:why.join(', ')}); }catch(e){} }
+        return;
+      }
       await roRun(plan,false);
     }catch(e){ console.warn('rollover tick',e); }
   }
