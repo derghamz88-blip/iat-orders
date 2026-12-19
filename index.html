@@ -2281,8 +2281,7 @@ function addToOrder(){
   if(!selProds.size){toast('Select at least one product','err');return;}
   const date=document.getElementById('orderDate').value||todayStr();
   // ✅ ترقيم مستمر بغض النظر عن التاريخ
-  const maxNum=orders.reduce((m,o)=>Math.max(m,o.num||0),0);
-  const num=maxNum+1;
+  const num=nextOrderNum();   // cancelled numbers are never given again (12-19)
   selProds.forEach((d,p)=>{
     orders.push({num,customer:selCust,product:p,qty:d.qty,size:d.size,note:d.note});
     freq[p]=(freq[p]||0)+1;
@@ -2517,7 +2516,8 @@ function renderOrders(){
   const par=el.parentElement;
   const scrollTop=par?par.scrollTop:0;
   updateBadges();
-  if(!orders.length){el.innerHTML='<div class="empty"><div class="ei">📋</div><p>No orders yet.</p></div>';return;}
+  const xCards=cancelledCards();
+  if(!orders.length&&!xCards.length){el.innerHTML='<div class="empty"><div class="ei">📋</div><p>No orders yet.</p></div>';return;}
 
   // تجميع بـ (customer + num) مرتب حسب num تصاعدياً
   const custMap=new Map();
@@ -2529,7 +2529,7 @@ function renderOrders(){
   const sortedGroups=[...custMap.entries()].sort((a,b)=>(a[1][0].num||0)-(b[1][0].num||0));
   const groupKeys=sortedGroups.map(([k])=>k);
 
-  el.innerHTML=sortedGroups.map(([groupKey,items],ci)=>{
+  const live=sortedGroups.map(([groupKey,items],ci)=>{
     const c=items[0].customer;
     const date=items[0].date||'—';
     const canUp=ci>0; const canDn=ci<groupKeys.length-1;
@@ -2577,7 +2577,10 @@ function renderOrders(){
             ${isCHK(o.product)?'<select class="pr-qi" value="'+o.size+'" onchange="setOrdSize('+o.idx+',this.value)" style="width:60px;flex-shrink:0;font-size:.62rem"><option value="">Size</option>'+SIZES.map(s=>'<option value="'+s+'" '+(o.size===s?'selected':'')+'>'+s+'g</option>').join('')+'<option value="">Custom</option></select>'+(o.size&&!SIZES.includes(o.size)?'<span style="width:60px;flex-shrink:0;padding:2px;text-align:center;font-size:.62rem">'+o.size+'g</span>':''):''}
           </div>`).join('')}
         </div>`;
-  }).join('');
+  });
+  // cancelled orders between the others, at their own number (12-19)
+  const cards=sortedGroups.map(([k,items],i)=>({num:items[0].num||0,html:live[i]})).concat(xCards);
+  el.innerHTML=cards.sort((a,b)=>a.num-b.num).map(x=>x.html).join('');
   if(par) par.scrollTop = scrollTop;
 }
 function moveProd(idx, dir){
@@ -2633,6 +2636,40 @@ function setGroupNum(date,cust,oldNum,v){
 function setOrdNote(i,v){orders[i].note=v;saveOrders();}
 function setOrdSize(i,v){orders[i].size=v;saveOrders();}
 
+// ── Cancelled orders (12-19): an order cancelled on WhatsApp leaves the list (so it is out of printing, weights and
+// the driver plan) but stays in iat_cancel_bin and is shown struck through at its own number. Restore = back in place.
+// Its number is never given to a new order.
+function cancelBinRows(kind){
+  const b=LS.get('iat_cancel_bin',{})||{}, day=(document.getElementById('orderDate')||{}).value||'';
+  const out=[];
+  Object.entries(b).forEach(([k,e])=>((e&&e[kind])||[]).forEach(x=>{ if(x&&x.r&&(!x.r.day||!day||x.r.day===day)) out.push({k,r:x.r,at:e.at}); }));
+  return out;
+}
+function nextOrderNum(){
+  return Math.max(orders.reduce((m,o)=>Math.max(m,o.num||0),0),cancelBinRows('fresh').reduce((m,x)=>Math.max(m,x.r.num||0),0))+1;
+}
+function nextTenderNum(){
+  return Math.max(tenderOrders.reduce((m,o)=>Math.max(m,o.num||0),0),cancelBinRows('tender').reduce((m,x)=>Math.max(m,x.r.num||0),0));
+}
+function binRestore(k){
+  const b=LS.get('iat_cancel_bin',{})||{}, e=b[k]; if(!e) return;
+  confDlg('Put this cancelled order back in the list?',()=>{
+    (e.fresh||[]).forEach(x=>orders.push(x.r)); (e.tender||[]).forEach(x=>tenderOrders.push(x.r));
+    delete b[k]; LS.set('iat_cancel_bin',b);
+    saveOrders(); saveTenderOrders(); renderOrders(); try{ renderTenderOrdersList(); }catch(_){}
+    toast('↩ Back in the list (same number)','ok');
+  });
+}
+function cancelledCards(){
+  const g=new Map();
+  cancelBinRows('fresh').forEach(x=>{ const key=x.k+'|'+(x.r.num||0); if(!g.has(key)) g.set(key,{k:x.k,num:x.r.num||0,c:x.r.customer,rows:[]}); g.get(key).rows.push(x.r); });
+  return [...g.values()].map(o=>({num:o.num,html:`<div class="cc" style="opacity:.55">
+      <div class="cc-h"><span class="cc-name" style="text-decoration:line-through"><span style="color:var(--amber);font-family:var(--mono);font-weight:800;margin-right:6px">${o.num}</span>👤 ${esc(o.c)}</span>
+        <span style="color:var(--red);font-weight:800;font-size:.7rem">❌ CANCELLED</span>
+        <button class="cc-del" onclick="binRestore('${esc(o.k)}')">↩ Restore</button></div>
+      ${o.rows.map(r=>`<div style="padding:2px 8px;font-size:.66rem;text-decoration:line-through;color:var(--muted)">${esc(String(r.product||''))} · ${r.qty||''}${r.size?' · '+esc(String(r.size)):''}</div>`).join('')}
+    </div>`}));
+}
 function renumberOrders(){
   // اجمع الـ groups بالترتيب الحالي حسب num - كل group هو customer+oldNum
   const groups=[];
@@ -2690,8 +2727,7 @@ function setOQ(i,v){
   if(i<0||i>=orders.length)return;
   const qty=Math.max(0.5,parseFloat(v)||0.5);
   orders[i].qty=Math.round(qty*10)/10;
-  saveOrders();
-  renumberOrders();
+  saveOrders();          // the order keeps its number (no renumbering, 12-19)
   // لا نعمل renderOrders هون عشان المستخدم لسا عم يكتب
 }
 function setOrdProduct(i,v){orders[i].product=v;saveOrders();}
@@ -2811,8 +2847,7 @@ function delRow(i){
   if(i<0||i>=orders.length)return;
   const date=orders[i].date||'—';
   orders.splice(i,1);
-  saveOrders();
-  renumberOrders();
+  saveOrders();          // the other orders keep their numbers (12-19)
   renderOrders();
 }
 function addProdToOrder(cust,date,num){
@@ -2902,8 +2937,7 @@ function renderViewOrders(){
 function delCust(c,date,num){
   confDlg(`Remove ${c}?`,()=>{
     orders=orders.filter(o=>!(o.customer===c&&(o.date||'—')===date&&(o.num||0)===(num||0)));
-    saveOrders();
-    renumberOrders();
+    saveOrders();        // the other orders keep their numbers (12-19)
     renderOrders();
     toast('✓ Removed','ok');
   });
@@ -8601,7 +8635,7 @@ function sendDriversWhatsAppFromPage(){
     if(items.some(x=>!(x.qty>0)||x.qty>1000)) throw new Error('odd quantity - add by hand');
     const cust=items[0].customer;
     if(!force&&ageMin(o)>LATE_MIN&&dupFresh(cust,items)) throw dupErr();
-    const num=orders.reduce((m,x)=>Math.max(m,x.num||0),0)+1;
+    const num=nextOrderNum();
     const prev=new Set(orders.filter(x=>x.customer===cust).map(x=>x.num));
     const orderCount=prev.size>0?prev.size+1:0;
     const po=poAssign(cust,'FRESH',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
@@ -8645,7 +8679,7 @@ function sendDriversWhatsAppFromPage(){
     if(!out.length) throw new Error('no tender items parsed'+(unread.length?': cannot read "'+unread[0]+'"':''));
     if(unread.length) out[0].note=[out[0].note,'⚠ not read: '+unread.join(' / ')].filter(Boolean).join(' · ');
     if(!force&&ageMin(o)>LATE_MIN&&dupTender(cust,out)) throw dupErr();
-    let maxNum=tenderOrders.reduce((mx,x)=>Math.max(mx,x.num||0),0);
+    let maxNum=nextTenderNum();
     const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
     if(!nums.has(cust)){maxNum++;nums.set(cust,maxNum);}
     const po=poAssign(cust,'TENDER',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
@@ -8960,7 +8994,7 @@ function sendDriversWhatsAppFromPage(){
     bin[k]={at:Date.now(),fresh:R.f.map(r=>({r,i:orders.indexOf(r)})),tender:R.t.map(r=>({r,i:tenderOrders.indexOf(r)}))};
     const sf=new Set(R.f), stt=new Set(R.t);
     orders=orders.filter(r=>!sf.has(r)); tenderOrders=tenderOrders.filter(r=>!stt.has(r));
-    toast('❌ '+(R.all[0]&&R.all[0].customer||'')+': cancelled on WhatsApp - taken out of the list','warn');
+    toast('❌ '+(R.all[0]&&R.all[0].customer||'')+': cancelled on WhatsApp - shown struck through, out of printing and drivers','warn');
     return true;
   }
   function fxUncancel(f,R,bin){
