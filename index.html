@@ -6845,7 +6845,9 @@ const _frozenNote = (product, qty, line, notes) => {
   if (product !== 'Breast Frozen') return '';
   const ck = _frozenCtnKg(line); if (!ck) return '';
   const n = Number(qty) / ck;
-  return ck + ' kg ctn' + (!/\d+\s*ctn/i.test(notes.filter(Boolean).join(' ')) && Number.isInteger(n) ? ' · ' + n + ' ctn' : '');
+  // note = only the carton COUNT ("5 ctn"): "12 kg ctn" next to the kg quantity was read as a weight. The 12/15 kg size stays in the raw line / Odoo product.
+  if (/\d+\s*ctn/i.test(notes.filter(Boolean).join(' '))) return '';
+  return Number.isInteger(n) ? n + ' ctn' : 'ctn of ' + ck + ' kg';
 };
 const _DRUMETTE = /drumm?ett?e?s?\b|drumttie/i;   // drumette = Wings + note "drumette" (same rule in the quotations app)
 const _lineXNote = raw => [/boneless\s*with\s*wings?/i.test(String(raw || '')) ? 'chicken shawarma' : '', _DRUMETTE.test(String(raw || '')) ? 'drumette' : '', _lineFix('n', raw)].filter(Boolean).join(' · ');
