@@ -8900,7 +8900,7 @@ function sendDriversWhatsAppFromPage(){
       let e=msgs.get(r.waId);
       if(!e){
         const cust=String(r.customer||'').replace(/\s+tender$/i,'').trim();
-        e={waId:r.waId,msg:String(r.waId).split('|').pop(),kind,num:(kind==='tender'?'T':'')+String(r.num||''),
+        e={waId:r.waId,msg:waMsg(r.waId),kind,num:(kind==='tender'?'T':'')+String(r.num||''),
            customer:cust,partner_id:pids.get(_renKey(cust))||feedHome(cust),lpo:r.poRef||'',po_key:r.poKey||'',lines:[]};
         msgs.set(r.waId,e);
       }
@@ -8926,7 +8926,7 @@ function sendDriversWhatsAppFromPage(){
       let prev=null; try{ prev=await readJSON(name,t); }catch(e){}
       const now=new Set(list.map(e=>e.waId)), at=Date.now();
       const gone=((prev&&Array.isArray(prev.orders))?prev.orders:[]).filter(e=>e&&e.waId&&!now.has(e.waId)).map(e=>Object.assign({},e,{gone:true,gone_at:e.gone_at||at}));
-      const body={date,at,device:DEV,orders:list.concat(gone)};
+      const body={date,at,device:DEV,sync:2,orders:list.concat(gone)};   // sync:2 = this app takes cancel / lines fixes (unify 12-19)
       const r=await fetch(G+name+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
       if(!r.ok) throw new Error('feed write '+r.status);
       feedSig=sig; feedAt=at; LS.set('iat_feed_sig',feedSig);
@@ -8941,14 +8941,72 @@ function sendDriversWhatsAppFromPage(){
   // only the device that runs the orders applies it, once, to the rows of that WhatsApp message, then saves like a hand edit.
   const LFIX_FILE='iat_line_fixes.json', OFIX_FILE='iat_order_fixes.json';
   let fixBusy=false;
+  // The WhatsApp message id of a row: waId = group|id (orders added again by hand: group|id|re18) -> id (unify 12-19)
+  function waMsg(w){ const p=String(w||'').split('|').filter(Boolean); while(p.length>1&&/^re\d*$/.test(p[p.length-1])) p.pop(); return p.length?p[p.length-1]:''; }
+  window.__iatWaMsg=waMsg;
+  // One order in both apps (unify 12-19): the quotations app sends what changed on WhatsApp (or by hand there) for a message
+  // that is in this list: cancel = the order comes out (kept in iat_cancel_bin, uncancel puts it back), lines = the new
+  // lines of an edited message (a note says it changed), customer / product / note = as before.
+  const fxNote=(r,s)=>{ const ns=String(r.note||'').split(' · ').filter(Boolean); if(!ns.includes(s)){ ns.push(s); r.note=ns.join(' · '); } };
+  function fxRows(msg){
+    const f=orders.filter(r=>!r.isTender&&r.waId&&waMsg(r.waId)===msg), t=tenderOrders.filter(r=>r.waId&&waMsg(r.waId)===msg),
+          m=orders.filter(r=>r.isTender&&r.twa&&waMsg(r.twa)===msg);
+    return {f,t,m,all:f.concat(t)};
+  }
+  function fxCancel(f,R,bin){
+    const k=String(f.msg);
+    if(R.m.length){ R.m.forEach(r=>fxNote(r,'❌ CANCELLED on WhatsApp')); }
+    if(!R.f.length&&!R.t.length) return R.m.length>0;
+    bin[k]={at:Date.now(),fresh:R.f.map(r=>({r,i:orders.indexOf(r)})),tender:R.t.map(r=>({r,i:tenderOrders.indexOf(r)}))};
+    const sf=new Set(R.f), stt=new Set(R.t);
+    orders=orders.filter(r=>!sf.has(r)); tenderOrders=tenderOrders.filter(r=>!stt.has(r));
+    toast('❌ '+(R.all[0]&&R.all[0].customer||'')+': cancelled on WhatsApp - taken out of the list','warn');
+    return true;
+  }
+  function fxUncancel(f,R,bin){
+    const k=String(f.msg), b=bin[k]; if(!b) return false;
+    if(R.all.length){ delete bin[k]; return false; }                     // already back
+    (b.fresh||[]).slice().sort((a,c)=>a.i-c.i).forEach(x=>orders.splice(Math.min(Math.max(x.i,0),orders.length),0,x.r));
+    (b.tender||[]).slice().sort((a,c)=>a.i-c.i).forEach(x=>tenderOrders.splice(Math.min(Math.max(x.i,0),tenderOrders.length),0,x.r));
+    delete bin[k];
+    toast('↩ '+(((b.fresh||[])[0]||(b.tender||[])[0]||{}).r||{}).customer+': X removed on WhatsApp - back in the list','ok');
+    return true;
+  }
+  function fxLines(f,R){
+    const nl=Array.isArray(f.value)?f.value.filter(l=>l&&l.product&&Number(l.qty)>0):[]; if(!nl.length) return false;
+    const was=R.all.map(r=>(r.qty||'')+' '+r.product).join(', ');
+    const swap=(arr,rows,mk)=>{
+      if(!rows.length) return false;
+      const base=rows[0], at=arr.indexOf(base);
+      const add=nl.map(l=>{ const r=mk(base,l); return r; });
+      const keep=arr.filter(r=>!rows.includes(r));
+      keep.splice(Math.max(0,Math.min(at,keep.length)),0,...add);
+      arr.length=0; keep.forEach(r=>arr.push(r));
+      fxNote(add[0],'✏ changed on WhatsApp (was: '+was+')');
+      return true;
+    };
+    const common=b=>{ const o={}; ['customer','num','driver','waId','day','poKey','poTs','poRef','tNum','twa','tpo'].forEach(k=>{ if(b[k]!==undefined) o[k]=b[k]; }); return o; };
+    let ch=false;
+    if(R.f.length) ch=swap(orders,R.f,(b,l)=>Object.assign(common(b),{product:l.product,qty:Number(l.qty),size:l.size||'',note:l.note||''}))||ch;
+    if(R.t.length) ch=swap(tenderOrders,R.t,(b,l)=>Object.assign(common(b),{product:l.product,qty:Number(l.qty)},l.note?{note:l.note}:{}))||ch;
+    if(!ch&&R.m.length){ R.m.forEach(r=>fxNote(r,'✏ changed on WhatsApp: '+nl.map(l=>l.qty+' '+l.product).join(', '))); ch=true; }
+    if(ch) toast('✏ '+(R.all[0]||R.m[0]||{}).customer+': changed on WhatsApp - lines updated','warn');
+    return ch;
+  }
   function fixApply(fx){
     const done=new Set(LS.get('iat_fix_done',[])); let ch=false, n=0;
+    const bin=LS.get('iat_cancel_bin',{})||{}; let binCh=false;
     (fx||[]).forEach(f=>{
       if(!f||!f.id||done.has(f.id)) return;
-      const rows=orders.filter(r=>!r.isTender&&r.waId&&String(r.waId).split('|').pop()===String(f.msg));
-      if(!rows.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
+      const R=fxRows(String(f.msg));
+      if(f.kind==='uncancel'){ done.add(f.id); if(fxUncancel(f,R,bin)){ ch=true; n++; } binCh=true; return; }
+      if(!R.all.length&&!R.m.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
       done.add(f.id);
-      if(f.kind==='customer'){ rows.forEach(r=>{ if(r.customer!==f.value){ r.customer=f.value; ch=true; } }); n++; return; }
+      if(f.kind==='cancel'){ if(fxCancel(f,R,bin)){ ch=true; n++; binCh=true; } return; }
+      if(f.kind==='lines'){ if(fxLines(f,R)){ ch=true; n++; } return; }
+      const rows=R.f.length?R.f:R.t;
+      if(!rows.length) return;
+      if(f.kind==='customer'){ R.all.forEach(r=>{ if(r.customer!==f.value){ r.customer=f.value; ch=true; } }); n++; return; }
       let r=(f.line!=null&&rows[f.line]&&(f.iat==null||[f.iat,f.old,f.value].includes(rows[f.line].product)))?rows[f.line]:null;   // same line (maybe already fixed)
       if(!r) r=rows.find(x=>f.iat!=null&&x.product===f.iat)||rows.find(x=>x.product===f.old)||(rows.length===1?rows[0]:null);
       if(!r) return;
@@ -8956,6 +9014,7 @@ function sendDriversWhatsAppFromPage(){
       if(f.kind==='note'){ const ns=String(r.note||'').split(' · ').filter(Boolean); if(!ns.includes(f.value)){ ns.push(f.value); r.note=ns.join(' · '); ch=true; n++; } }
     });
     LS.set('iat_fix_done',[...done].slice(-500));
+    if(binCh){ const cut=Date.now()-3*86400000; Object.keys(bin).forEach(k=>{ if((bin[k].at||0)<cut) delete bin[k]; }); LS.set('iat_cancel_bin',bin); }
     return ch?n:0;
   }
   async function fixTick(){
@@ -8968,7 +9027,7 @@ function sendDriversWhatsAppFromPage(){
       if(!runsHere()) return;
       const of=await readJSON(OFIX_FILE,t).catch(()=>null);
       const n=fixApply(of&&Array.isArray(of.fixes)?of.fixes:[]);
-      if(n){ saveOrders(); renderOrders(); updateBadges(); toast('🔎 '+n+' fix(es) from WhatsApp','ok'); }
+      if(n){ saveOrders(); saveTenderOrders(); renderOrders(); try{ renderTenderOrdersList(); }catch(e){} updateBadges(); toast('🔎 '+n+' fix(es) from WhatsApp','ok'); }
     }catch(e){ console.warn('whatsapp fixes',e); }
     finally{ fixBusy=false; }
   }
