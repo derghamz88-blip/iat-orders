@@ -1522,6 +1522,14 @@ const _odooAlias = raw => { const ix = _odooIndex(); return ix ? (ix.alias.get(_
 // Customer not in Odoo yet (no Reference): shown with 🆕 in the orders.
 // Home delivery packages (Home delivery Halal / Zabihati N…) are printed under their own name; the quotations app links them to the customer.
 const _isDriverCust = n => { const k = _renKey(n); if (k === 'habib' || k === 'khalid' || /^home delivery\b/.test(k)) return true; try { return (drivers || []).some(d => _renKey(typeof d === 'string' ? d : (d && d.name)) === k); } catch(e) { return false; } };
+// ⏰ LATE = came after the drivers plan of its day (see LATE ORDERS below). Shown on the order card and the drivers page.
+function _lateMark(rows){
+  const r=(rows||[]).find(x=>x&&x.late); if(!r) return '';
+  const t=new Date(r.late).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  const tip='Came at '+t+', after the drivers plan'+(r.lateDrv?' - '+(r.lateWhy==='reply'?'driver from your WhatsApp reply':r.lateWhy==='same'?'same driver as his other order today':'his usual driver')+': '+r.lateDrv:'');
+  return ' <span title="'+esc2(tip)+'" style="background:#dc2626;color:#fff;border-radius:3px;padding:0 4px;font-size:.62rem;font-weight:800;white-space:nowrap">⏰ LATE'+(r.lateDrv&&!r.driver?' · 💡 '+esc2(r.lateDrv):'')+'</span>';
+}
+function _lateCust(cust){ return _lateMark(orders.filter(o=>o.customer===cust)); }
 function _newMark(c){
   const ix = _odooIndex(); if (!ix || !c) return '';
   const b = String(c).replace(/\s+tender$/i, '');
@@ -2542,7 +2550,7 @@ function renderOrders(){
           </div>
           <input class="cc-num" type="number" min="1" value="${items[0].num||''}" title="Order #" onchange="setGroupNum('${esc(date)}','${esc(c)}',${items[0].num||0},this.value)" onclick="this.select()"/>
           <span style="cursor:pointer;user-select:none;padding:4px 6px;background:var(--b1);border-radius:2px;font-size:.75rem;border:1px solid var(--b2);display:inline-block" onclick="openCustModal('${esc(c)}','${esc(date)}',${items[0].num||0})">
-            ${(()=>{const prevNums=new Set(orders.filter(o=>o.customer===c&&(o.num||0)<(items[0].num||0)).map(o=>o.num));const orderIdx=prevNums.size>0?prevNums.size+1:0;return orderIdx>=2?`👤 ${c}${_newMark(c)} <span style="background:var(--amber);color:#000;border-radius:3px;padding:0 4px;font-size:.65rem;font-weight:800">${orderIdx}</span>`:`👤 ${c}${_newMark(c)}`;})()}
+            ${(()=>{const prevNums=new Set(orders.filter(o=>o.customer===c&&(o.num||0)<(items[0].num||0)).map(o=>o.num));const orderIdx=prevNums.size>0?prevNums.size+1:0;return orderIdx>=2?`👤 ${c}${_newMark(c)}${_lateMark(items)} <span style="background:var(--amber);color:#000;border-radius:3px;padding:0 4px;font-size:.65rem;font-weight:800">${orderIdx}</span>`:`👤 ${c}${_newMark(c)}${_lateMark(items)}`;})()}
             <br/><span style="font-size:.6rem;color:var(--muted)">✏️ Edit</span>
           </span>
         </span>
@@ -4276,6 +4284,34 @@ function fillUsualDrivers(){
 }
 setTimeout(()=>{ try{ applyDrvMap(); }catch(e){} },0);
 
+// ══ ⏰ LATE ORDERS (2026-12-19): an order that comes AFTER the drivers plan of its day ══
+// The quotations app on the laptop writes OneDrive iat_drivers_plan.json when the drivers plan of a day comes in WhatsApp
+// ({days:{date:{ts}}, late_driver:'on'|'dry'|'off'}, one switch in wa_settings.json). An order of that day that comes later
+// stays on the same day, gets ⏰ LATE, and goes to the driver who goes with that customer: his other order today, else his
+// usual driver (💡 history). Drivers already put are never moved. 'dry' = only shows 💡 who it would be, nothing is set.
+// The WhatsApp alert of the quotations app says the driver; a reply with another driver comes back here (fix kind 'driver').
+function drvPlan(){ const p=LS.get('iat_drvplan',null); return (p&&p.days&&typeof p.days==='object')?p:null; }
+function lateCheck(o,day,rows,boardCust){
+  try{
+    const P=drvPlan(); if(!P||P.late_driver==='off'||!rows.length) return;
+    const p=P.days[day]; if(!p||!p.ts) return;
+    const came=Date.parse(o&&(o.sent_at||o.received_at)||'')||Date.now();
+    if(came<=p.ts*1000+30000) return;                                    // before the plan (or with it): normal order
+    rows.forEach(r=>{ r.late=came; });
+    if(day!==_drvDay()) return;                                          // the board is the day at the top
+    const m=_drvMapGet()[day]||{}, base=boardCust.replace(/\s+tender$/i,'');
+    const has=e=>e&&e.d&&drivers.includes(e.d);
+    let drv='', why='';
+    if(has(m[boardCust])){ drv=m[boardCust].d; why='same'; }            // already on the board today: stays there
+    else if(has(m[base])||has(m[base+' tender'])){ drv=(has(m[base])?m[base]:m[base+' tender']).d; why='same'; }
+    else { const s=DRVHIST.top(boardCust)||DRVHIST.top(base); if(s){ drv=s.d; why='usual'; } }
+    rows.forEach(r=>{ r.lateDrv=drv; r.lateWhy=why; });
+    if(drv&&P.late_driver==='on'&&!has(m[boardCust])) setCustDriver(boardCust,drv);
+    toast('⏰ LATE order (after the drivers plan): '+boardCust+(drv?(P.late_driver==='on'?' → '+drv:' · 💡 '+drv+' (test mode)'):' · no usual driver'),'warn');
+  }catch(e){ console.warn('late order',e); }
+}
+function _drvByName(v){ const k=String(v||'').trim().toUpperCase(); return drivers.find(d=>String(d).trim().toUpperCase()===k)||''; }
+
 // ── DRIVERS PAGE ──
 let drvBoardView=false;
 function toggleDrvView(){
@@ -4325,7 +4361,7 @@ function renderDrvBoard(){
             <div style="display:flex;align-items:flex-start;gap:4px">
               <div style="flex:1;min-width:0">
                 <div class="card-num">#${info.num}</div>
-                <div class="card-cust">${cust}</div>
+                <div class="card-cust">${cust}${_lateCust(cust)}</div>
                 ${drv===''?drvHintHtml(cust,drv,true):''}
               </div>
               <button onclick="event.stopPropagation();openOrderMenu('${esc(cust)}','${esc(drv)}')"
@@ -4622,7 +4658,7 @@ function renderDriversPage(){
   el.innerHTML=groups.map(g=>`
     <div style="background:var(--s2);border:1.5px solid var(--b1);border-radius:var(--r);padding:10px 13px;display:flex;align-items:center;gap:10px">
       <span style="font-family:var(--mono);font-size:.75rem;color:var(--amber);min-width:28px;text-align:center;font-weight:800">${g.num||'—'}</span>
-      <span style="flex:1;font-size:.83rem;font-weight:700;color:var(--txt)">👤 ${g.cust}</span>
+      <span style="flex:1;font-size:.83rem;font-weight:700;color:var(--txt)">👤 ${g.cust}${_lateCust(g.cust)}</span>
       ${g.driver?`<span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:700;flex-shrink:0">🚗${g.driver}</span>`:drvHintHtml(g.cust,'',false).replace('margin-top:4px;','flex-shrink:0;')}
       <select style="background:var(--s3);border:1.5px solid var(--b2);border-radius:7px;padding:5px 8px;color:var(--txt);font-family:var(--sans);font-size:.75rem;outline:none;max-width:130px" onchange="assignDriver('${esc(g.date)}','${esc(g.cust)}',this.value)">
         <option value="">No driver</option>
@@ -5444,7 +5480,7 @@ function mergeTenderToOrders(){
   tenderOrders.forEach(o=>{
     if(!custNums.has(o.customer)){num++;custNums.set(o.customer,num);}
     const custName=(o.customer||'')+' tender';
-    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||''});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
+    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||'',...(o.late?{late:o.late,lateDrv:o.lateDrv||'',lateWhy:o.lateWhy||''}:{})});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
   });
   saveOrders();
   toast(`✓ ${tenderOrders.length} rows added to Orders`,'ok');
@@ -8647,6 +8683,8 @@ function sendDriversWhatsAppFromPage(){
       orders.push({customer:it.customer,product:it.product,qty:it.qty||1,size:it.size||'',note,num,driver:'',waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef});
       if(it._rawP&&it._rawP!==it.product&&typeof learnSave==='function') learnSave('p',it._rawP,it.product);
     });
+    applyDrvMap();                                                       // his other order today: same driver
+    lateCheck(o,day,orders.filter(x=>x.waId===(o.id||'')&&o.id),cust);
     saveOrders();renderOrders();updateBadges();
     const unk=!customers.includes(cust);
     toast('📥 Fresh #'+num+' '+cust+': '+items.length+' items'+(unk?' ⚠ customer not in list':''),unk?'err':'ok');
@@ -8687,6 +8725,7 @@ function sendDriversWhatsAppFromPage(){
     if(!nums.has(cust)){maxNum++;nums.set(cust,maxNum);}
     const po=poAssign(cust,'TENDER',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
     out.forEach(it=>tenderOrders.push(Object.assign({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef},it.note?{note:it.note}:{})));
+    lateCheck(o,day,tenderOrders.filter(x=>x.waId===(o.id||'')&&o.id),cust+' tender');
     LS.set('iat_to',tenderOrders);
     if(typeof renderTOrdersPage==='function') renderTOrdersPage();
     if(typeof renderTenderOrdersList==='function') renderTenderOrdersList();
@@ -8939,6 +8978,10 @@ function sendDriversWhatsAppFromPage(){
         const cust=String(r.customer||'').replace(/\s+tender$/i,'').trim();
         e={waId:r.waId,msg:waMsg(r.waId),kind,num:(kind==='tender'?'T':'')+String(r.num||''),
            customer:cust,partner_id:pids.get(_renKey(cust))||feedHome(cust),lpo:r.poRef||'',po_key:r.poKey||'',lines:[]};
+        if(r.late){                                                      // ⏰ came after the drivers plan: the driver here (or 💡 the one it would be)
+          const bk=kind==='tender'?cust+' tender':String(r.customer||''), dm=(_drvMapGet()[_drvDay()]||{})[bk];
+          e.late=1; e.driver=(dm&&dm.d)||r.driver||r.lateDrv||''; e.drv_why=r.lateWhy||'';
+        }
         msgs.set(r.waId,e);
       }
       e.lines.push({product:String(r.product||''),qty:Number(r.qty)||0,size:String(r.size||''),note:String(r.note||'')});
@@ -9022,7 +9065,7 @@ function sendDriversWhatsAppFromPage(){
       fxNote(add[0],'✏ changed on WhatsApp (was: '+was+')');
       return true;
     };
-    const common=b=>{ const o={}; ['customer','num','driver','waId','day','poKey','poTs','poRef','tNum','twa','tpo'].forEach(k=>{ if(b[k]!==undefined) o[k]=b[k]; }); return o; };
+    const common=b=>{ const o={}; ['customer','num','driver','waId','day','poKey','poTs','poRef','tNum','twa','tpo','late','lateDrv','lateWhy'].forEach(k=>{ if(b[k]!==undefined) o[k]=b[k]; }); return o; };
     let ch=false;
     if(R.f.length) ch=swap(orders,R.f,(b,l)=>Object.assign(common(b),{product:l.product,qty:Number(l.qty),size:l.size||'',note:l.note||''}))||ch;
     if(R.t.length) ch=swap(tenderOrders,R.t,(b,l)=>Object.assign(common(b),{product:l.product,qty:Number(l.qty)},l.note?{note:l.note}:{}))||ch;
@@ -9041,6 +9084,18 @@ function sendDriversWhatsAppFromPage(){
       done.add(f.id);
       if(f.kind==='cancel'){ if(fxCancel(f,R,bin)){ ch=true; n++; binCh=true; } return; }
       if(f.kind==='lines'){ if(fxLines(f,R)){ ch=true; n++; } return; }
+      if(f.kind==='driver'){                                             // ⏰ late order: the driver from the WhatsApp alert / reply
+        const v=_drvByName(f.value);
+        if(!v){ toast('⚠ Driver "'+f.value+'" from WhatsApp is not in the drivers list here','err'); return; }
+        const keys=new Set();
+        R.f.forEach(r=>{ if(!r.day||r.day===_drvDay()) keys.add(r.customer); });
+        R.t.forEach(r=>{ if(!r.day||r.day===_drvDay()) keys.add(r.customer+' tender'); });
+        R.m.forEach(r=>{ if(!r.day||r.day===_drvDay()) keys.add(r.customer); });
+        keys.forEach(k=>{ const cur=(_drvMapGet()[_drvDay()]||{})[k]; if(!cur||cur.d!==v) setCustDriver(k,v); });
+        R.all.concat(R.m).forEach(r=>{ if(r.late){ r.lateDrv=v; r.lateWhy='reply'; } });
+        if(keys.size){ ch=true; n++; toast('🚚 '+[...keys].join(', ')+' → '+v+' (WhatsApp)','ok'); }
+        return;
+      }
       const rows=R.f.length?R.f:R.t;
       if(!rows.length) return;
       if(f.kind==='customer'){ R.all.forEach(r=>{ if(r.customer!==f.value){ r.customer=f.value; ch=true; } }); n++; return; }
@@ -9061,6 +9116,8 @@ function sendDriversWhatsAppFromPage(){
       const t=await tok(); if(!t) return;
       const lf=await readJSON(LFIX_FILE,t).catch(()=>null);
       if(lf&&typeof lf==='object') window.IAT_LINE_FIX={p:_learnNorm(lf.p||{}),n:_learnNorm(lf.n||{})};
+      const dp=await readJSON('iat_drivers_plan.json',t).catch(()=>null);   // ⏰ when each day's drivers plan came (LATE orders)
+      if(dp&&dp.days) LS.set('iat_drvplan',{days:dp.days,late_driver:dp.late_driver||'dry'});
       if(!runsHere()) return;
       const of=await readJSON(OFIX_FILE,t).catch(()=>null);
       const n=fixApply(of&&Array.isArray(of.fixes)?of.fixes:[]);
