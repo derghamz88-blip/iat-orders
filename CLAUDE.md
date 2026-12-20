@@ -17,7 +17,7 @@ Not in this repo: the data sits on OneDrive and in Firebase. File and folder lis
 - Live pitfall (12-11 wipe): never write local data inside Live apply without the `applying` guard; ignore fromCache snapshots.
 - Order numbers never change; a cancelled order stays in the list struck through with Restore (Fresh and T.Orders). Cancel in the quotations app must NOT remove it here.
 - Customer line: brackets kept (branch); "Order 2" lines skipped; "🆕 Name" = brand new customer, name as written, never guessed; "Add" message goes to sender's last fresh order. Chicken packing in the line's ( ) note.
-- Late orders after the drivers plan get a LATE mark + usual driver (iat-orders #56). Check alerts (#K) come from the laptop app.
+- Late orders after the drivers plan: LATE mark + usual driver is PR #56, NOT merged yet (2026-12-20), so not live. Check alerts (#K) come from the laptop app.
 - 📤 Report goes to accounting and must stay without loss %.
 - Test offline with Playwright (gstatic/Firebase blocked here): fake firebase module, run texts from `incoming_orders.json` through `parseOrdersFromText`.
 
@@ -39,7 +39,10 @@ Change = branch + pull request. Dergham approves the merge. Never push to main. 
 ## Keep this file current
 Any PR that changes how this app works, a rule, a file location or a definition must update this file in the same PR, and add a one-line dated entry to "Recent changes" below. Keep it short: no keys, passwords, PINs or tokens, and no details that are already clear from the code.
 
+A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a PR that changes code without also changing this file; docs-only PRs pass, and the label `no-docs-needed` skips it for a tiny fix.
+
 ## Recent changes
+- 2026-12-20: Added the CLAUDE.md check (GitHub Action) that fails PRs changing code without CLAUDE.md.
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
 - 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
 - 2026-12-20: Internal details (paths, backend names, PIN scheme) moved to the private iat-hub; this file keeps only generic text.

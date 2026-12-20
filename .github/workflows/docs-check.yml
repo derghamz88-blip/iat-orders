@@ -1,0 +1,41 @@
+name: CLAUDE.md check
+
+# Fails a pull request that changes code but does not also update CLAUDE.md.
+# Docs-only PRs pass. Add the label "no-docs-needed" to skip (tiny fixes).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  claude-md:
+    name: CLAUDE.md updated
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          case ",$LABELS," in
+            *,no-docs-needed,*) echo "Label no-docs-needed set: skipped."; exit 0;;
+          esac
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          echo "Changed files:"; echo "$files"
+          if echo "$files" | grep -qx 'CLAUDE.md'; then
+            echo "CLAUDE.md is updated: OK."; exit 0
+          fi
+          # Docs, workflows and git housekeeping do not count as code.
+          code=$(echo "$files" | grep -vE '(^|/)[^/]+\.md$|^\.github/|^\.gitignore$|^LICENSE$' || true)
+          if [ -z "$code" ]; then
+            echo "Docs-only change: OK."; exit 0
+          fi
+          echo "::error::This PR changes code but not CLAUDE.md. Update CLAUDE.md (and add a dated line under 'Recent changes'), or add the label 'no-docs-needed' for a tiny fix."
+          echo "Code files changed:"; echo "$code"
+          exit 1
