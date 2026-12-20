@@ -34,3 +34,9 @@ Names: `odoo_scripts\names_book.json` and `products_book.json` are the single sp
 
 ## Workflow
 Change = branch + pull request. Dergham approves the merge. Never push to main. PR body starts with the attribution lines required by the project.
+
+## Keep this file current
+Any PR that changes how this app works, a rule, a file location or a definition must update this file in the same PR, and add a one-line dated entry to "Recent changes" below. Keep it short: no keys, passwords, PINs or tokens, and no details that are already clear from the code.
+
+## Recent changes
+- 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
