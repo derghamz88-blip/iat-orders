@@ -1,15 +1,24 @@
 # CLAUDE.md — iat-orders (IAT Orders web app)
 
-Single-file web app (`index.html`, GitHub Pages: derghamz88-blip.github.io/iat-orders). Orders from WhatsApp groups, drivers, print, Excel, T.Report. Goes live the moment a PR is merged into `main`.
+Single file `index.html` (no build), GitHub Pages: derghamz88-blip.github.io/iat-orders. Goes live the moment a PR is merged into `main`. Rollback = GitHub Revert (git tags cannot be pushed from cloud sessions; note the main SHA before a PR).
 
-## What it is / where things live
-- Data is NOT in this repo. It lives on OneDrive root and Firebase Live: `incoming_orders.json` (written by the Orders Listener, C:\IAT-Orders-Listener), `incoming_orders_ack.json`, `iat_learn.json`, `iat_learn_drop.json`, `parse_rules.json`, `iat_station.json`, `IAT_archive/`, `IAT_tender_days/`, `IAT_excel_jobs/`, `iat_odoo_orders/`.
-- Excel writes go as job files to `IAT_excel_jobs`; `print_orders.py` (OneDrive Desktop, code in iat-laptop/printing) applies them to `production.xlsm` (Loading AI5:AQ).
-- Exactly one device is "the runner" (imports WhatsApp orders, auto-prints) via `iat_station.json`; laptop (`?station=1`) wins over phones.
-- Daily 10:00 Dubai rollover: archive, Excel copy, next day clean (PR #49).
-- Archive mode is read-only and per tab (sessionStorage `iat_archive`); its guard script at the top of `<head>` must stay first.
-- Customer/product names come from `names_book.json` / `products_book.json` (shared with the Odoo quotations app in iat-laptop). Order qty is kg + size (g); 1 ctn = 10 pcs.
-- Pitfall: never write to LocalStorage inside Live apply without the `applying` guard (12-11 data wipe). Test offline with Playwright (gstatic blocked here).
+## What it does
+Daily production orders for the chicken plant: reads WhatsApp order messages, lets staff assign drivers, prints order sheets and stickers, writes the Loading sheet in Excel, and keeps the T.Report (tender report: balances, returns, loss). Families: Fresh, Next Day, Tender, Frozen, Home delivery. Order qty is always kg + size (g); pieces = kg*1000/size; 1 ctn = 10 pcs.
+
+## Where data lives (NOT in this repo)
+OneDrive root unless noted: `incoming_orders.json` (written by the Orders Listener from C:\IAT-Orders-Listener), `incoming_orders_ack.json` (app replies, `pr` = already printed), `iat_learn.json` / `iat_learn_drop.json` (hand name fixes, synced across devices), `parse_rules.json` (customerAliases, first match wins, reloaded every 5 min), `iat_station.json` (who is the runner), `IAT_archive/` (snapshot per Save), `IAT_tender_days/` (per production date: `YYYY-MM-DD.json` + `_report.json`), `IAT_excel_jobs/` (Excel jobs applied by print_orders.py to `production.xlsm`, Loading AI5:AQ), `iat_odoo_orders/` (compare files with Odoo), `iat_order_fixes.json`. Firebase "Live" (account orders@iat.com) keeps all devices equal.
+Names: `odoo_scripts\names_book.json` and `products_book.json` are the single spellings source shared with the Odoo quotations app (wa_app in iat-laptop). Drivers: Excel `DAta!O4:O14`, read every 5 min.
+
+## Key behaviours (do not break)
+- Runner: exactly one open device with WA auto ON imports WhatsApp orders and auto-prints (15 min after first new order). Chosen by `iat_station.json` (eTag compare-and-swap, renewed every 20 s, taken over after 75 s). Laptop (`?station=1`, Desktop\IAT-Station-Start.bat) beats phones; needs Live connected.
+- Daily 10:00 Dubai rollover: archive, Excel copy, next day clean (PR #49). Orders for a later delivery date wait until the header date matches; moving the header later asks "start clean?" (PR #45/#48: rows keep `day`; Clear/Reset keep WA rows of the header date).
+- Archive mode is read-only per tab (sessionStorage `iat_archive`); its guard script must stay first in `<head>`.
+- Live pitfall (12-11 wipe): never write local data inside Live apply without the `applying` guard; ignore fromCache snapshots.
+- Order numbers never change; a cancelled order stays in the list struck through with Restore (Fresh and T.Orders). Cancel in the quotations app must NOT remove it here.
+- Customer line: brackets kept (branch); "Order 2" lines skipped; "🆕 Name" = brand new customer, name as written, never guessed; "Add" message goes to sender's last fresh order. Chicken packing in the line's ( ) note.
+- Late orders after the drivers plan get a LATE mark + usual driver (iat-orders #56). Check alerts (#K) come from the laptop app.
+- 📤 Report goes to accounting and must stay without loss %.
+- Test offline with Playwright (gstatic/Firebase blocked here): fake firebase module, run texts from `incoming_orders.json` through `parseOrdersFromText`.
 
 ## Rules (قواعد ثابتة)
 - Before any change read `IAT_APPS_MAP.md` (OneDrive `IAT_backup\`) and open the latest real file; never rely on an old chat or memory. After a change, update its change log (سجل التعديلات) and tell Dergham where the new file goes.
