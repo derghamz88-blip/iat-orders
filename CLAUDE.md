@@ -41,7 +41,10 @@ Any PR that changes how this app works, a rule, a file location or a definition 
 
 A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a PR that changes code without also changing this file; docs-only PRs pass, and the label `no-docs-needed` skips it for a tiny fix.
 
+After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
+
 ## Recent changes
+- 2026-12-20: Added the auto-log Action (`log-merged-pr.yml`): after each merged PR it adds a line to this list.
 - 2026-12-20: PR #56 late orders after the drivers plan: ⏰ LATE mark, usual driver, WhatsApp reply sets driver (fix kind driver).
 - 2026-12-20: Added the CLAUDE.md check (GitHub Action) that fails PRs changing code without CLAUDE.md.
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.

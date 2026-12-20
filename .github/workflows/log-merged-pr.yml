@@ -1,0 +1,111 @@
+name: Log merged PR in CLAUDE.md
+
+# After a pull request is merged into main, add ONE line to "Recent changes" in CLAUDE.md
+# (date in Dubai time, PR number, PR title). Only CLAUDE.md is touched; app code, deploy files
+# and Pages settings are never changed.
+#  - A PR that already changed CLAUDE.md (it wrote its own line) is skipped.
+#  - Label "no-auto-log" on a PR skips it.
+#  - No loop: it runs only for merged pull requests; its own commit is a plain push (and has [skip ci]).
+#  - The PR title is passed as an environment variable and never run as a command.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: log-merged-pr
+  cancel-in-progress: false
+
+jobs:
+  log:
+    name: Add line to CLAUDE.md
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main (trusted code only, never the PR branch)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Add the line
+        id: add
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          MERGED_AT: ${{ github.event.pull_request.merged_at }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          case ",$LABELS," in
+            *,no-auto-log,*) echo "Label no-auto-log: skipped."; exit 0;;
+          esac
+          [ -f CLAUDE.md ] || { echo "No CLAUDE.md: skipped."; exit 0; }
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          if echo "$files" | grep -qx 'CLAUDE.md'; then
+            echo "PR already changed CLAUDE.md: skipped."; exit 0
+          fi
+          python3 - <<'PY'
+          import os, re, datetime
+          from zoneinfo import ZoneInfo
+          pr = os.environ["PR"]
+          title = re.sub(r"[\x00-\x1f\x7f]+", " ", os.environ.get("TITLE", ""))
+          title = re.sub(r"\s+", " ", title).strip().replace("`", "'")
+          if len(title) > 110:
+              title = title[:107].rstrip() + "..."
+          if not title:
+              title = "(no title)"
+          merged = datetime.datetime.fromisoformat(os.environ["MERGED_AT"].replace("Z", "+00:00"))
+          day = merged.astimezone(ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%d")
+          line = f"- {day}: PR #{pr} {title} (auto-logged)"
+          text = open("CLAUDE.md", encoding="utf-8").read()
+          if re.search(rf"(?m)^- .*\bPR #{pr}\b.*\(auto-logged\)", text):
+              print("already logged"); raise SystemExit(0)
+          lines = text.split("\n")
+          idx = next((i for i, l in enumerate(lines) if re.match(r"^##\s+Recent changes\s*$", l)), None)
+          if idx is None:
+              while lines and lines[-1] == "":
+                  lines.pop()
+              lines += ["", "## Recent changes", line, ""]
+          else:
+              ins = idx + 1
+              while ins < len(lines) and lines[ins].strip() == "":
+                  ins += 1
+              lines.insert(ins, line)
+              # keep the list short: at most 25 entries (older ones stay in git history and in iat-hub)
+              end = ins
+              while end < len(lines) and not lines[end].startswith("## "):
+                  end += 1
+              entries = [i for i in range(ins, end) if lines[i].startswith("- ")]
+              for i in reversed(entries[25:]):
+                  del lines[i]
+          open("CLAUDE.md", "w", encoding="utf-8").write("\n".join(lines))
+          open(os.environ["GITHUB_OUTPUT"], "a").write("changed=true\n")
+          print("added:", line)
+          PY
+
+      - name: Commit and push
+        if: steps.add.outputs.changed == 'true'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CLAUDE.md
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -m "CLAUDE.md: log PR #${PR} [skip ci]"
+          for i in 1 2 3 4; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push rejected, retry $i"
+            git pull --rebase origin main
+            sleep $((i * 3))
+          done
+          echo "::error::Could not push the CLAUDE.md log line"; exit 1
