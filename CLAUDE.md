@@ -17,7 +17,7 @@ Not in this repo: the data sits on OneDrive and in Firebase. File and folder lis
 - Live pitfall (12-11 wipe): never write local data inside Live apply without the `applying` guard; ignore fromCache snapshots.
 - Order numbers never change; a cancelled order stays in the list struck through with Restore (Fresh and T.Orders). Cancel in the quotations app must NOT remove it here.
 - Customer line: brackets kept (branch); "Order 2" lines skipped; "🆕 Name" = brand new customer, name as written, never guessed; "Add" message goes to sender's last fresh order. Chicken packing in the line's ( ) note.
-- Late orders after the drivers plan: LATE mark + usual driver is PR #56, NOT merged yet (2026-12-20), so not live. Check alerts (#K) come from the laptop app.
+- Late orders (PR #56): a WhatsApp order that comes after its day's drivers plan (time from OneDrive `iat_drivers_plan.json`, written by the quotations app) stays on the same day, gets ⏰ LATE (row `late`, `lateDrv`, `lateWhy`) and goes to his other order's driver today, else his usual driver; drivers already put never move. Switch `late_driver` in the laptop `wa_settings.json`: dry (default, 💡 only) / on / off. A WhatsApp reply comes back as fix kind `driver`. Check alerts (#K) come from the laptop app.
 - 📤 Report goes to accounting and must stay without loss %.
 - Test offline with Playwright (gstatic/Firebase blocked here): fake firebase module, run texts from `incoming_orders.json` through `parseOrdersFromText`.
 
@@ -42,6 +42,7 @@ Any PR that changes how this app works, a rule, a file location or a definition 
 A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a PR that changes code without also changing this file; docs-only PRs pass, and the label `no-docs-needed` skips it for a tiny fix.
 
 ## Recent changes
+- 2026-12-20: PR #56 late orders after the drivers plan: ⏰ LATE mark, usual driver, WhatsApp reply sets driver (fix kind driver).
 - 2026-12-20: Added the CLAUDE.md check (GitHub Action) that fails PRs changing code without CLAUDE.md.
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
 - 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
