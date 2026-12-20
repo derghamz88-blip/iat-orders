@@ -1,5 +1,7 @@
 # CLAUDE.md — iat-orders (IAT Orders web app)
 
+> **Read first:** the private repo `derghamz88-blip/iat-hub` (CLAUDE.md there) is the entry point and full map of all IAT apps; then come back here.
+
 Single file `index.html` (no build), GitHub Pages: derghamz88-blip.github.io/iat-orders. Goes live the moment a PR is merged into `main`. Rollback = GitHub Revert (git tags cannot be pushed from cloud sessions; note the main SHA before a PR).
 
 ## What it does
@@ -40,3 +42,4 @@ Any PR that changes how this app works, a rule, a file location or a definition 
 
 ## Recent changes
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
+- 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
