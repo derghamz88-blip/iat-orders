@@ -1,13 +1,14 @@
 # CLAUDE.md — iat-orders (IAT Orders web app)
 
+> **Read first:** the private repo `derghamz88-blip/iat-hub` (CLAUDE.md there) is the entry point and full map of all IAT apps; then come back here.
+
 Single file `index.html` (no build), GitHub Pages: derghamz88-blip.github.io/iat-orders. Goes live the moment a PR is merged into `main`. Rollback = GitHub Revert (git tags cannot be pushed from cloud sessions; note the main SHA before a PR).
 
 ## What it does
 Daily production orders for the chicken plant: reads WhatsApp order messages, lets staff assign drivers, prints order sheets and stickers, writes the Loading sheet in Excel, and keeps the T.Report (tender report: balances, returns, loss). Families: Fresh, Next Day, Tender, Frozen, Home delivery. Order qty is always kg + size (g); pieces = kg*1000/size; 1 ctn = 10 pcs.
 
-## Where data lives (NOT in this repo)
-OneDrive root unless noted: `incoming_orders.json` (written by the Orders Listener from C:\IAT-Orders-Listener), `incoming_orders_ack.json` (app replies, `pr` = already printed), `iat_learn.json` / `iat_learn_drop.json` (hand name fixes, synced across devices), `parse_rules.json` (customerAliases, first match wins, reloaded every 5 min), `iat_station.json` (who is the runner), `IAT_archive/` (snapshot per Save), `IAT_tender_days/` (per production date: `YYYY-MM-DD.json` + `_report.json`), `IAT_excel_jobs/` (Excel jobs applied by print_orders.py to `production.xlsm`, Loading AI5:AQ), `iat_odoo_orders/` (compare files with Odoo), `iat_order_fixes.json`. Firebase "Live" (account orders@iat.com) keeps all devices equal.
-Names: `odoo_scripts\names_book.json` and `products_book.json` are the single spellings source shared with the Odoo quotations app (wa_app in iat-laptop). Drivers: Excel `DAta!O4:O14`, read every 5 min.
+## Where data lives
+Not in this repo: the data sits on OneDrive and in Firebase. File and folder list: private repo iat-hub, `docs/FILES.md` and `docs/apps/iat-orders.md`. Names and drivers have one shared source each (see the same pages).
 
 ## Key behaviours (do not break)
 - Runner: exactly one open device with WA auto ON imports WhatsApp orders and auto-prints (15 min after first new order). Chosen by `iat_station.json` (eTag compare-and-swap, renewed every 20 s, taken over after 75 s). Laptop (`?station=1`, Desktop\IAT-Station-Start.bat) beats phones; needs Live connected.
@@ -40,3 +41,5 @@ Any PR that changes how this app works, a rule, a file location or a definition 
 
 ## Recent changes
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
+- 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
+- 2026-12-20: Internal details (paths, backend names, PIN scheme) moved to the private iat-hub; this file keeps only generic text.
