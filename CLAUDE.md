@@ -18,6 +18,7 @@ Not in this repo: the data sits on OneDrive and in Firebase. File and folder lis
 - Order numbers never change; a cancelled order stays in the list struck through with Restore (Fresh and T.Orders). Cancel in the quotations app must NOT remove it here.
 - Customer line: brackets kept (branch); "Order 2" lines skipped; "🆕 Name" = brand new customer, name as written, never guessed; "Add" message goes to sender's last fresh order. Chicken packing in the line's ( ) note.
 - Late orders (PR #56): a WhatsApp order that comes after its day's drivers plan (time from OneDrive `iat_drivers_plan.json`, written by the quotations app) stays on the same day, gets ⏰ LATE (row `late`, `lateDrv`, `lateWhy`) and goes to his other order's driver today, else his usual driver; drivers already put never move. Switch `late_driver` in the laptop `wa_settings.json`: dry (default, 💡 only) / on / off. A WhatsApp reply comes back as fix kind `driver`. Check alerts (#K) come from the laptop app.
+- Tender reading (WhatsApp import): a ( ) note without numbers is packing, not the product ("5 kg tender breast ( in trays)" = KG, note "in trays"; KG = Odoo TENDER CHICKEN BREAST). A tender order is never dropped when no line reads: it comes in with "? check" rows (note ⚠ not read) to fix by hand; only a message with no customer or no qty line still fails.
 - 📤 Report goes to accounting and must stay without loss %.
 - Test offline with Playwright (gstatic/Firebase blocked here): fake firebase module, run texts from `incoming_orders.json` through `parseOrdersFromText`.
 
@@ -44,6 +45,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-22: Tender import: ( ) packing note no longer blocks the KG rule; an unreadable tender order comes in as "? check" rows instead of being refused (Rubue Halab 21-12 missed).
 - 2026-12-20: Added the auto-log Action (`log-merged-pr.yml`): after each merged PR it adds a line to this list.
 - 2026-12-20: PR #56 late orders after the drivers plan: ⏰ LATE mark, usual driver, WhatsApp reply sets driver (fix kind driver).
 - 2026-12-20: Added the CLAUDE.md check (GitHub Action) that fails PRs changing code without CLAUDE.md.
