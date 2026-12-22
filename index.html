@@ -8653,7 +8653,7 @@ function sendDriversWhatsAppFromPage(){
   }
 
   // ── FRESH: same result as the app's own "AI Import → Add to Orders", without switching pages ──
-  let curList=[];
+  let curList=[], curOK=false;                 // curOK: the list of WhatsApp orders was read at least once
   const ADD_RE=/^\s*\*?\s*(add|addition|add\s*on|extra|plus)\s*[:.\-]?\s*\*?\s*$/i;
   function addTarget(o){     // "Add / 10 trays liver" -> the customer of the same person's last order in this group
     const first=String(o.text||'').split('\n').map(l=>l.trim()).find(Boolean)||'';
@@ -8921,7 +8921,7 @@ function sendDriversWhatsAppFromPage(){
         }
       }
 
-      curList=list;
+      curList=list; curOK=true;
       const pend=list.filter(o=>o&&o.status==='pending'&&o.id&&!ack.imported.includes(o.id)&&!(o.id in ack.failed));
       const why=force?'':busyReason();
       const hd=hdrDate(), todo=[], hdates=new Set();
@@ -9014,7 +9014,7 @@ function sendDriversWhatsAppFromPage(){
       let prev=null; try{ prev=await readJSON(name,t); }catch(e){}
       const now=new Set(list.map(e=>e.waId)), at=Date.now();
       const gone=((prev&&Array.isArray(prev.orders))?prev.orders:[]).filter(e=>e&&e.waId&&!now.has(e.waId)).map(e=>Object.assign({},e,{gone:true,gone_at:e.gone_at||at}));
-      const body={date,at,device:DEV,sync:2,orders:list.concat(gone)};   // sync:2 = this app takes cancel / lines fixes (unify 12-19)
+      const body={date,at,device:DEV,sync:3,orders:list.concat(gone)};   // sync:2 = this app takes cancel / lines fixes (unify 12-19), 3 = also add (12-22)
       const r=await fetch(G+name+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
       if(!r.ok) throw new Error('feed write '+r.status);
       feedSig=sig; feedAt=at; LS.set('iat_feed_sig',feedSig);
@@ -9081,6 +9081,41 @@ function sendDriversWhatsAppFromPage(){
     if(ch) toast('✏ '+(R.all[0]||R.m[0]||{}).customer+': changed on WhatsApp - lines updated','warn');
     return ch;
   }
+  // add (12-22) = an order this app could not read, corrected by a reply on WhatsApp: it comes in with the right lines, once,
+  // under its own WhatsApp message (so the refused text is never imported later).
+  function fxAdd(f,R,bin){
+    const v=f.value||{}, tender=v.kind==='tender';
+    const nl=(Array.isArray(v.lines)?v.lines:[]).filter(l=>l&&l.product&&Number(l.qty)>0);
+    // here already, cancelled, or it was here before (ack is shared: another device may have added it, or it was removed by hand): never again.
+    // Other lines than the correction? The quotations app sees that in the feed and sends a "lines" fix.
+    if(!nl.length||bin[String(f.msg)]||R.all.length||R.m.length||ack.imported.some(x=>waMsg(x)===String(f.msg))) return 'no';
+    const hd=hdrDate();
+    if(isDate(v.date)&&v.date<hd) return 'no';                                            // that day is finished
+    if(!curOK||busyReason()||(isDate(v.date)&&v.date!==hd&&!batchOK(v.date))) return 'wait';   // a later day: waits for its list, like every order
+    const o=curList.find(x=>x&&x.id&&waMsg(x.id)===String(f.msg))||{id:String(f.msg)};
+    const src={id:o.id,text:(o.text||'')+(v.lpo?'\nPO '+v.lpo:''),sent_at:o.sent_at||(v.sent?new Date(v.sent*1000).toISOString():''),received_at:o.received_at||''};
+    const raw=String(v.customer||o.customer_raw||'').trim(); if(!raw) return 'no';
+    const cust=customers.includes(raw)?raw:(_odooAlias(raw)||learnLookup('c',raw)||rulesCustomer(raw)||matchCustomer(raw)||raw);
+    ack.imported.push(o.id); delete ack.failed[o.id]; dirty=true; LS.set('iat_inc_ack',ack);
+    if(tender?dupTender(cust,nl):dupFresh(cust,nl)){ toast('↷ '+cust+': corrected on WhatsApp, but it was already added by hand','err'); return 'no'; }
+    const po=poAssign(cust,tender?'TENDER':'FRESH',src), day=isDate(v.date)?v.date:hd, fixN='✏ corrected on WhatsApp';
+    const note=(l,i)=>[l.note||'',i?'':fixN].filter(Boolean).join(' · ');
+    if(tender){
+      const had=tenderOrders.find(x=>x.num&&x.customer===cust), num=had?had.num:nextTenderNum()+1;
+      nl.forEach((l,i)=>tenderOrders.push({customer:cust,product:l.product,qty:Number(l.qty),num,waId:o.id,day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef,note:note(l,i)}));
+      tenderOrders.forEach(r=>{ if(r.waId===o.id&&!r.note) delete r.note; });
+      lateCheck(src,day,tenderOrders.filter(x=>x.waId===o.id),cust+' tender');
+      try{ if(typeof renderTOrdersPage==='function') renderTOrdersPage(); }catch(e){}
+    }else{
+      const num=nextOrderNum(), nth=new Set(orders.filter(x=>x.customer===cust).map(x=>x.num)).size+1;
+      nl.forEach((l,i)=>orders.push({customer:cust,product:l.product,qty:Number(l.qty),size:String(l.size||''),note:[i||nth<2?'':'order '+nth,note(l,i)].filter(Boolean).join(' · '),num,driver:'',waId:o.id,day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef}));
+      applyDrvMap();
+      lateCheck(src,day,orders.filter(x=>x.waId===o.id),cust);
+    }
+    notInExcel++; LS.set('iat_inc_notxl',notInExcel);
+    toast('📥 '+cust+': corrected on WhatsApp - '+nl.length+' item(s) added','ok');
+    return 'yes';
+  }
   function fixApply(fx){
     const done=new Set(LS.get('iat_fix_done',[])); let ch=false, n=0;
     const bin=LS.get('iat_cancel_bin',{})||{}; let binCh=false;
@@ -9088,6 +9123,8 @@ function sendDriversWhatsAppFromPage(){
       if(!f||!f.id||done.has(f.id)) return;
       const R=fxRows(String(f.msg));
       if(f.kind==='uncancel'){ done.add(f.id); if(fxUncancel(f,R,bin)){ ch=true; n++; } binCh=true; return; }
+      if(f.kind==='add'){ if((fx||[]).some(x=>x!==f&&x.kind==='add'&&x.msg===f.msg&&Number(x.ts)>Number(f.ts))){ done.add(f.id); return; }   // corrected again since
+        const r=fxAdd(f,R,bin); if(r!=='wait') done.add(f.id); if(r==='yes'){ ch=true; n++; } return; }
       if(!R.all.length&&!R.m.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
       done.add(f.id);
       if(f.kind==='cancel'){ if(fxCancel(f,R,bin)){ ch=true; n++; binCh=true; } return; }
