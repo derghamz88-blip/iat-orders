@@ -8693,6 +8693,7 @@ function sendDriversWhatsAppFromPage(){
   }
 
   // ── TENDER: same logic as the app's tender AI import, without the popup/textarea ──
+  const TENDER_UNREAD='? check';               // product of a tender line that could not be read (the order is kept, staff fix it)
   function importTender(o,force){
     const lines=(o.text||'').split('\n').map(l=>l.replace(/\*/g,'').trim()).filter(Boolean);
     const ci=lines.findIndex(l=>!/^\d/.test(l));
@@ -8706,21 +8707,25 @@ function sendDriversWhatsAppFromPage(){
       if(!m) continue;                       // notes like "Vacuum bags 2 kg / pack"
       const qty=parseFloat(m[1]); if(!qty||qty>9999) continue;
       const rest=m[2], low=line.toLowerCase();
-      let product='', tnote='';
+      // a ( ) note without numbers is packing, not the product: "5 kg tender breast ( in trays)" = KG + note "in trays" (same as the quotations app)
+      const bnotes=[], bare=line.replace(/\(([^()\d]*)\)/g,(s0,t)=>{ if(t.trim()) bnotes.push(t.trim()); return ' '; });
+      let product='', tnote=bnotes.join(' · ');
       for(const p of tenderProds){ if(p!=='KG' && low.includes(p.toLowerCase())){product=p;break;} }
       if(!product){
         // same rule in the quotations app: the brand written wins (Chickenco if it says Chickenco), trays with a size and no brand = Zaki, kg = KG
-        const isKG=/\b(kg|kgs)\b/i.test(line) && !/tray/i.test(line);
+        const isKG=/\b(kg|kgs)\b/i.test(bare) && !/tray/i.test(bare);
         const g=rest.match(/(?:^|\D)(\d{3,4})\s*(?:gm|gr|g)\b/i)||rest.match(/(?:^|\D)(400|450|500)(?!\d)/);   // "chickenco400gm" too (unify 12-19)
         const br=/chicken\s*-?\s*c[o0]|chickenko|chickelco/i.test(rest)?'Chickenco':/zaki/i.test(rest)?'Zaki':'';
-        if(isKG&&(!br||!g)){ product='KG'; if(br) tnote=br; }   // "2 kg tender chickenco" = KG + note (same in the quotations app)
+        if(isKG&&(!br||!g)){ product='KG'; if(br) tnote=[br,tnote].filter(Boolean).join(' · '); }   // "2 kg tender chickenco" = KG + note (same in the quotations app)
         else if(g){const gr=parseInt(g[1]);product=[400,450,500].includes(gr)?(br||'Zaki')+' '+gr+'gr':(tenderProds.find(p=>p.includes(String(gr)))||('Tender '+gr+'gr'));}
       }
-      if(!product){ unread.push(line); continue; }   // one line not read does not drop the whole order: it goes on the order as a note (the quotations app asks #K)
+      if(!product){ unread.push({line,qty}); continue; }   // one line not read does not drop the whole order: it goes on the order as a note (the quotations app asks #K)
       out.push({product,qty,note:tnote});
     }
-    if(!out.length) throw new Error('no tender items parsed'+(unread.length?': cannot read "'+unread[0]+'"':''));
-    if(unread.length) out[0].note=[out[0].note,'⚠ not read: '+unread.join(' / ')].filter(Boolean).join(' · ');
+    // no line read at all: the order still comes in (so it is seen and printed), one "? check" row per line, to fix by hand
+    if(!out.length&&unread.length) unread.forEach(u=>out.push({product:TENDER_UNREAD,qty:u.qty,note:'⚠ not read: '+u.line}));
+    else if(unread.length) out[0].note=[out[0].note,'⚠ not read: '+unread.map(u=>u.line).join(' / ')].filter(Boolean).join(' · ');
+    if(!out.length) throw new Error('no tender items parsed');
     if(!force&&ageMin(o)>LATE_MIN&&dupTender(cust,out)) throw dupErr();
     let maxNum=nextTenderNum();
     const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
@@ -8732,7 +8737,8 @@ function sendDriversWhatsAppFromPage(){
     if(typeof renderTOrdersPage==='function') renderTOrdersPage();
     if(typeof renderTenderOrdersList==='function') renderTenderOrdersList();
     const unk=!customers.includes(cust);
-    toast('📥 Tender '+cust+': '+out.length+' items'+(unk?' ⚠ customer not in list':''),unk?'err':'ok');
+    const bad=out.some(it=>it.product===TENDER_UNREAD);
+    toast('📥 Tender '+cust+': '+out.length+' items'+(bad?' ⚠ not read - fix the product':'')+(unk?' ⚠ customer not in list':''),(unk||bad)?'err':'ok');
   }
 
 
