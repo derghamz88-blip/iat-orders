@@ -435,6 +435,24 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 .lbl{font-family:var(--mono);font-size:.62rem;color:var(--teal);letter-spacing:.12em;text-transform:uppercase;margin-bottom:5px;}
 
 /* ══ ORDERS PAGE ══ */
+.ts-h{font-weight:800;font-size:.85rem;margin:12px 2px 6px;display:flex;gap:6px;align-items:center}
+.ts-note{font-size:.72rem;color:var(--muted);border:1px dashed var(--b2);border-radius:8px;padding:7px 9px;margin:6px 0}
+.ts-card{border:1px solid var(--b2);border-radius:10px;padding:8px;margin:6px 0;background:var(--s1)}
+.ts-card.ts-off{opacity:.5}.ts-card.ts-off .ts-t{text-decoration:line-through}
+.ts-ch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}.ts-ch b{font-size:.92rem;flex:1;min-width:140px}
+.ts-why{font-size:.66rem;color:var(--muted)}.ts-tag{font-size:.66rem;color:var(--amber);border:1px solid var(--amber);border-radius:6px;padding:1px 5px}
+.ts-t{width:100%;border-collapse:collapse;font-size:.78rem}.ts-t th{text-align:left;font-size:.62rem;color:var(--muted);font-weight:600;padding:2px 4px}
+.ts-t td{padding:3px 4px;border-top:1px solid var(--b1);vertical-align:middle}.ts-t s{color:var(--red)}
+.ts-t input{width:70px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:5px;font-size:.85rem;font-weight:700}
+.ts-t tr.ts-ch2 input{border-color:var(--amber)}.ts-lx td{opacity:.55;text-decoration:line-through}.ts-x{color:var(--red);font-weight:700}
+.ts-add{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}.ts-add select,.ts-add input{background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:5px;font-size:.75rem}
+.ts-add select:first-child{flex:1;min-width:120px}.ts-add input{width:70px}
+.ts-wrap{overflow-x:auto;border:1px solid var(--b2);border-radius:10px;background:var(--s1)}
+.ts-tot{border-collapse:separate;border-spacing:0;font-size:.78rem;min-width:100%}.ts-tot th,.ts-tot td{padding:5px 7px;border-bottom:1px solid var(--b1);border-right:1px solid var(--b1);text-align:center;white-space:nowrap}
+.ts-tot th{font-size:.66rem;background:var(--s2);vertical-align:bottom;white-space:normal;min-width:62px}.ts-tot s{color:var(--red);font-size:.68rem}
+.ts-tot .ts-st{position:sticky;left:0;background:var(--s2);text-align:left;font-weight:700;z-index:1}.ts-tot .ts-tt{background:rgba(20,184,166,.12)}
+.ts-us td{color:var(--muted)}.ts-us input{border-style:dashed}
+.ts-send{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:.78rem;margin-top:10px}
 .orders-head{padding:12px 16px;border-bottom:1px solid var(--b1);background:var(--s1);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;}
 .import-btn{background:var(--s2);border:2px dashed var(--b2);border-radius:var(--r);padding:8px 14px;color:var(--muted);font-family:var(--sans);font-size:.8rem;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;transition:all .2s;}
 .import-btn:hover,.import-btn:active{border-color:var(--blue2);color:var(--blue2);}
@@ -567,6 +585,10 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
     <!-- Fresh (same day) -->
     <div style="display:flex;flex-direction:column;flex-shrink:0;min-width:54px">
       <div class="ntab" style="flex:1;font-size:.72rem;padding:7px 8px;color:var(--teal);justify-content:center;display:flex;align-items:center" onclick="showPage('fresh',this)">🥬 Fresh <span class="nbadge" id="fdBadge">0</span></div>
+    </div>
+    <!-- Truck Sales (driver's own orders without price list + Extra) -->
+    <div style="display:flex;flex-direction:column;flex-shrink:0;min-width:66px">
+      <div class="ntab" style="flex:1;font-size:.72rem;padding:7px 8px;color:var(--teal);justify-content:center;display:flex;align-items:center" onclick="showPage('truck',this)">🚚 Truck Sales <span class="nbadge" id="tsBadge">0</span></div>
     </div>
     <!-- View pair -->
     <div style="display:flex;flex-direction:column;flex-shrink:0;min-width:54px">
@@ -859,6 +881,16 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
     <span class="badge" id="fdCount">0</span>
   </div>
   <div style="flex:1;overflow-y:auto"><div class="olist" id="fdList"><div class="empty"><div class="ei">🥬</div><p>No Fresh orders today.</p></div></div></div>
+</div>
+<div class="page" id="pg-truck">
+  <div class="orders-head" style="flex-wrap:wrap;gap:6px">
+    <div style="font-size:.68rem;font-family:var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase">🚚 Truck Sales</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <select id="tsDrv" onchange="tsSetDrv(this.value)" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:6px;font-size:.8rem;font-weight:700"></select>
+      <input type="date" id="tsDate" onchange="tsRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:5px;font-size:.78rem">
+    </div>
+  </div>
+  <div style="flex:1;overflow-y:auto;padding:6px 8px 40px" id="tsBody"></div>
 </div>
 <div class="page" id="pg-tender-orders">
   <div class="orders-head">
@@ -1376,7 +1408,7 @@ const DC=["Aswaaq – (JVC)","Aswaaq – Al Mizhar","Aswaaq – Al Quoz","Aswaaq
 const DP=["Chicken","Liver","Liver 500","Breast","Breast 500","Whole Legs","Whole Legs 500","Thigh","Thigh 500","Drum","Drum 500","Wings","Wings 500","BREAST WITH BONE","Chicken BLW Wings","Thigh BL-SL","Thigh BL-SO","Thigh SL","Whole legs BL-SL","Whole legs BL-SO","Whole legs SL","Thigh BL-SL 500","Thigh BL-SO 500","Thigh SL 500","Whole legs BL-SL 500","Whole legs BL-SO 500","Whole legs SL 500","Heart","Heart 500","Gizzard","Gizzard 500","Whole Chicken Frozen","Minced 500","Breast Frozen","Chicken BL-SO","Tail","Breast shawarma","Minced","Shish tawook","Bone","Kashra","Neck","Skin","Mix Chicken","DRUM SL 500","Frozen shawarma","Chicken BL-SL","French fries"];
 const SIZES=["800","900","1000","1100","1200","1300","1400","1500"];
 const isCHK=p=>['Chicken','Chicken BLW Wings','Whole Chicken Frozen'].includes(p);
-const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_drvmap','iat_fd']);
+const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_drvmap','iat_fd','iat_ts']);
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));if(_SYNC_KEYS.has(k)&&typeof markDirty==='function')markDirty();}catch{}}};
 
 let customers=LS.get('iat_c',DC);
@@ -1620,6 +1652,7 @@ function buildBackupObj(){
     dispatch: LS.get('iat_dispatch',{}),
     driverOrder: LS.get('iat_waorder',null), // توزيع وترتيب السائقين (WA Send)
     drvMap: LS.get('iat_drvmap',{}),         // driver of each customer per day (kept when new orders come)
+    truckSales: LS.get('iat_ts',{}),         // Truck Sales page: loaded quantities, extra, what was sent (per day + driver)
     ranges:{
       pfrom: LS.get('iat_pfrom','1'),
       pto:   LS.get('iat_pto','100'),
@@ -2085,6 +2118,7 @@ function showPage(n,t){
     renderTenderOrdersList();
   }
   if(n==='fresh'&&window.fdRender)window.fdRender();
+  if(n==='truck'&&window.tsRender)window.tsRender();
   if(n==='tender-orders'){tenderProds=LS.get('iat_tp',DTP);renderTOrdersPage();}
   if(n==='tender-view'){
     renderTenderViewList();
@@ -8812,6 +8846,245 @@ function sendDriversWhatsAppFromPage(){
   window.fdCancel=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ x.cancelled=!x.cancelled; x.waCancel=false; if(!x.cancelled){ x.printedAt=0; x.cancelPrinted=0; } else x.cancelPrinted=0; fdSave(); fdRender(); } };
   setTimeout(fdBadge,1500);
 
+  // ══ 🚚 TRUCK SALES (tab "Truck Sales", owner 12-23) ══
+  // The orders a driver sends from his own WhatsApp number for customers with no price list of their own in Odoo get NO
+  // quotation: he sells them at his own price from his Truck Sale. The quotations app on the laptop decides which ones and
+  // lists them in OneDrive iat_truck_orders.json (by WhatsApp message id). They are still printed and produced here as always.
+  // This page shows them per driver and day (the delivery date), each order on its own: Ordered and Loaded (a changed quantity
+  // shows the old one struck through), ✕ = not loaded, ＋ = a product added; then the Extra typed here, then the total
+  // table (customers across, products down). Changes here are for the load ONLY: the orders, printing and Excel stay as they are.
+  // "Send to truck" writes OneDrive iat_truck_loads/<date>_<DRIVER>.json; the quotations app makes / rewrites that driver's
+  // Draft Truck Sale in Odoo (same one as his loads in the truck-loads group) and posts a summary there for information.
+  // Page state = iat_ts {"<date>|<DRIVER>": {at, edits:{line key:{q,x}}, off:{msg:1}, adds:[], extra:[], sent:{at,sig}}} (Live, backups, rollover archive).
+  const TS_FILE='iat_truck_orders.json', TS_DIR='iat_truck_loads', TS_KEEP=14;
+  let tsFile=LS.get('iat_ts_file',null), tsFileAt=0, tsBusy=false;
+  const tsE=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const tsJ=s=>tsE(JSON.stringify(String(s)));
+  const tsF=n=>{ const v=Math.round((Number(n)||0)*1000)/1000; return String(v); };
+  function tsState(){ return window.truckSales||(window.truckSales=LS.get('iat_ts',{})||{}); }
+  function tsSave(){
+    const S=tsState(), cut=addDaysTs(hdrDate(),-TS_KEEP);
+    Object.keys(S).forEach(k=>{ if(isDate(k.split('|')[0])&&k.split('|')[0]<cut) delete S[k]; });
+    LS.set('iat_ts',S);
+  }
+  const addDaysTs=(d,n)=>new Date(Date.parse((isDate(d)?d:todayStr())+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+  function tsCur(){
+    const dd=document.getElementById('tsDate'), ds=document.getElementById('tsDrv');
+    const date=(dd&&isDate(dd.value))?dd.value:hdrDate();
+    let drv=(ds&&ds.value)||LS.get('iat_ts_drv','');
+    if(!drv){ drv=(drivers||[]).find(d=>/khal/i.test(d))||((tsFile&&tsFile.drivers)||[])[0]||(drivers||[])[0]||''; }
+    return {date,drv:String(drv).trim().toUpperCase()};
+  }
+  function tsEntry(date,drv,make){
+    const S=tsState(), k=date+'|'+drv;
+    if(!S[k]&&make) S[k]={at:0,edits:{},off:{},adds:[],extra:[]};
+    const x=S[k]; if(x){ x.edits=x.edits||{}; x.off=x.off||{}; x.adds=x.adds||[]; x.extra=x.extra||[]; }
+    return x||{edits:{},off:{},adds:[],extra:[]};
+  }
+  function tsTouch(date,drv){ const x=tsEntry(date,drv,true); x.at=Date.now(); x.dev=DEV; tsSave(); return x; }
+  // a merged copy from another device (Live): per driver/day, the newer one wins
+  window.tsIn=function(val){
+    const S=tsState(); let ch=false;
+    Object.entries(val||{}).forEach(([k,v])=>{ if(v&&(!S[k]||(Number(v.at)||0)>(Number(S[k].at)||0))){ S[k]=v; ch=true; } });
+    const mine=Object.keys(S).some(k=>!val||!val[k]||(Number(S[k].at)||0)>(Number(val[k].at)||0));
+    if(ch){ try{ localStorage.setItem('iat_ts',JSON.stringify(S)); }catch(e){} }
+    if(mine) setTimeout(()=>LS.set('iat_ts',tsState()),1500);       // this device has newer days/drivers: send the merged copy back
+    return ch;
+  };
+  // Extra products the driver usually takes (owner 12-23: the items are ready, only the quantities are typed). Learned on the page:
+  // a product added to an Extra joins the list, the most used come first; ✕ on an empty one takes it off the list. The first list
+  // comes from the driver's loads in the truck-loads group (quotations app, iat_truck_orders.json "usual").
+  function tsItems(drv){ const S=tsState(), k='items|'+drv; if(!S[k]) S[k]={at:0,p:{},gone:{}}; S[k].p=S[k].p||{}; S[k].gone=S[k].gone||{}; return S[k]; }
+  function tsLearn(drv,lines,bump){
+    const I=tsItems(drv); let ch=false;
+    lines.forEach(l=>{ const pk=tsPK(l.product,l.size); const x=I.p[pk]||(I.p[pk]={product:l.product,size:l.size||'',n:0}); if(bump) x.n=(x.n||0)+1; x.last=Date.now(); delete I.gone[pk]; ch=true; });
+    if(ch){ I.at=Date.now(); }
+  }
+  function tsUsual(drv){
+    const I=tsItems(drv), out=new Map();
+    Object.values(I.p).sort((a,b)=>(b.n||0)-(a.n||0)||(b.last||0)-(a.last||0)).forEach(x=>out.set(tsPK(x.product,x.size),{product:x.product,size:x.size||''}));
+    (((tsFile||{}).usual||{})[drv]||[]).forEach(x=>{ const pk=tsPK(x.product,x.size); if(!out.has(pk)&&!I.gone[pk]) out.set(pk,{product:x.product,size:x.size||''}); });
+    return [...out.values()].filter(x=>!I.gone[tsPK(x.product,x.size)]);
+  }
+  const tsUnit=p=>{ const s=String(p||'').trim(); return s==='KG'?'kg':/^(zaki|chickenco)\s/i.test(s)?'tray':/\s500$/.test(s)?'tray':'kg'; };
+  const tsU=(p,q)=>tsUnit(p)==='tray'?(Number(q)===1?'tray':'trays'):'kg';
+  const tsIsT=p=>(tenderProds||DTP).includes(p)||DTP.includes(p);
+  const tsPK=(p,s)=>String(p||'')+(s?' '+s:'');
+  // the lines of one WhatsApp order as they are in this app now (Next Day rows, tender rows, or tender rows moved into the Loading list)
+  function tsLinesOf(msg){
+    const f=orders.filter(r=>!r.isTender&&r.waId&&waMsg(r.waId)===msg), t=tenderOrders.filter(r=>r.waId&&waMsg(r.waId)===msg),
+          m=t.length?[]:orders.filter(r=>r.isTender&&r.twa&&waMsg(r.twa)===msg);
+    const rows=f.concat(t,m); if(!rows.length) return null;
+    const cnt={};
+    const lines=rows.map(r=>{ const tender=t.includes(r)||m.includes(r)||tsIsT(r.product); const size=tender?'':String(r.size||''); const pk=tsPK(r.product,size);
+      cnt[pk]=(cnt[pk]||0)+1; return {product:String(r.product||''),size,qty:Number(r.qty)||0,kind:tender?'tender':'fresh',key:msg+'|'+pk+'|'+cnt[pk]}; });
+    const r0=rows[0];
+    return {customer:String(r0.customer||'').replace(/\s+tender$/i,''),num:(t.length||m.length?'T':'')+String((m.length?r0.tNum:r0.num)||''),lines};
+  }
+  // everything on the page for one driver/day: orders (with their lines as loaded), extra, totals
+  function tsModel(date,drv){
+    const st=tsEntry(date,drv,false), list=(((tsFile||{}).days||{})[date]||{})[drv]||{}, bin=LS.get('iat_cancel_bin',{})||{};
+    const ords=Object.entries(list).map(([msg,info])=>{
+      const o=tsLinesOf(msg)||{customer:info.cust||'?',num:info.token||'',lines:[],missing:true};
+      o.msg=msg; o.why=info.why||''; o.cancelled=!!bin[msg]; o.off=!!st.off[msg];
+      o.lines.forEach(l=>{ const e=st.edits[l.key]||{}; l.x=!!e.x; l.load=e.q!=null&&e.q!==''?Number(e.q):l.qty; l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; });
+      (st.adds||[]).filter(a=>a.msg===msg).forEach(a=>o.lines.push({product:a.product,size:a.size||'',qty:0,load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',key:'add|'+a.id,add:a.id,changed:true}));
+      return o;
+    }).sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
+    const live=ords.filter(o=>!o.off&&!o.cancelled&&!o.missing);
+    const extra=(st.extra||[]).map(a=>({product:a.product,size:a.size||'',load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',id:a.id}));
+    const have=new Set(extra.map(l=>tsPK(l.product,l.size)));
+    const usual=tsUsual(drv).filter(u=>!have.has(tsPK(u.product,u.size)));     // the driver's usual Extra products, quantity still empty
+    const rows=new Map();                                             // product key -> {product,size,kind,cells:{msg:{q,o}},extra,total}
+    const row=l=>{ const pk=tsPK(l.product,l.size); if(!rows.has(pk)) rows.set(pk,{pk,product:l.product,size:l.size,kind:l.kind,cells:{},extra:0,total:0}); return rows.get(pk); };
+    live.forEach(o=>o.lines.forEach(l=>{ const r=row(l), c=r.cells[o.msg]||(r.cells[o.msg]={q:0,o:0,ch:false}); const q=l.x?0:l.load; c.q+=q; c.o+=l.qty; c.ch=c.ch||l.changed; r.total+=q; }));
+    extra.forEach(l=>{ const r=row(l); r.extra+=l.load; r.total+=l.load; });
+    const prodRows=[...rows.values()].filter(r=>r.total>0||Object.values(r.cells).some(c=>c.o>0));
+    const lines=prodRows.filter(r=>r.total>0).map(r=>({product:r.product,size:r.size,qty:Math.round(r.total*1000)/1000,unit:tsUnit(r.product),kind:r.kind}));
+    const sig=JSON.stringify([date,drv,lines]);
+    return {date,drv,st,ords,live,extra,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
+  }
+  async function tsRead(force){
+    if(tsBusy||(!force&&Date.now()-tsFileAt<25000)) return; tsBusy=true;
+    try{ const t=await tok(); if(!t) return; const j=await readJSON(TS_FILE,t); tsFileAt=Date.now();
+      if(j&&typeof j==='object'){ const ch=JSON.stringify(j)!==JSON.stringify(tsFile); tsFile=j; LS.set('iat_ts_file',j); if(ch) tsRefresh(); } }
+    catch(e){ console.warn('truck sales file',e); }
+    finally{ tsBusy=false; }
+  }
+  function tsBadge(){
+    const d=((tsFile||{}).days||{})[hdrDate()]||{}; let n=0; Object.values(d).forEach(x=>n+=Object.keys(x||{}).length);
+    const b=document.getElementById('tsBadge'); if(b) b.textContent=n;
+  }
+  function tsRefresh(){
+    tsBadge();
+    const pg=document.getElementById('pg-truck'); if(!pg||!pg.classList.contains('on')) return;
+    const a=document.activeElement; if(a&&pg.contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;   // never under the fingers
+    tsRender();
+  }
+  const tsStatusTxt=L=>{
+    if(!L) return '';
+    const s=L.status||'new', nm=L.name?' '+tsE(L.name):'';
+    const t={new:'⏳ sent - waiting for the quotations app on the laptop',waiting:'⏳ waiting',draft:'✅'+nm+' Draft in Odoo',cancelled:'❌ cancelled (X on WhatsApp)',gone:'⚠'+nm+' deleted in Odoo'}[s]||('🚛'+nm+' '+tsE(s)+' in Odoo');
+    return t+(L.url?` · <a href="${tsE(L.url)}" target="_blank" style="color:var(--teal)">open</a>`:'')+((L.why||[]).length?`<div style="color:var(--red);margin-top:3px">⚠ ${(L.why||[]).map(tsE).join('<br>⚠ ')}</div>`:'');
+  };
+  const tsLocked=L=>!!L&&!['new','waiting','draft','cancelled','gone'].includes(L.status||'new');
+  function tsProdOpts(){
+    const all=[...new Set([...(products||[]),...((tenderProds||DTP)),...DTP])];
+    return all.map(p=>`<option value="${tsE(p)}">${tsE(p)}</option>`).join('');
+  }
+  function tsAddRow(id,what){
+    const sz=SIZES.map(s=>`<option value="${s}">${s} g</option>`).join('');
+    return `<div class="ts-add"><select id="${id}P" onchange="tsSzShow('${id}')"><option value="">＋ product…</option>${tsProdOpts()}</select>
+      <select id="${id}S" style="display:none"><option value="">size</option>${sz}</select>
+      <input id="${id}Q" type="number" step="0.5" min="0" inputmode="decimal" placeholder="qty"><button class="btn btn-teal btn-sm" onclick="${what}">＋ Add</button></div>`;
+  }
+  window.tsSzShow=id=>{ const p=document.getElementById(id+'P').value, s=document.getElementById(id+'S'); if(s) s.style.display=isCHK(p)?'':'none'; const q=document.getElementById(id+'Q'); if(q) q.placeholder=p?tsU(p,2):'qty'; };
+  function tsRender(){
+    const body=document.getElementById('tsBody'); if(!body) return;
+    tsBadge();
+    const dd=document.getElementById('tsDate'), ds=document.getElementById('tsDrv');
+    const cur=tsCur();
+    if(dd&&!isDate(dd.value)) dd.value=cur.date;
+    if(ds){ const ns=[...new Set([...(drivers||[]).map(d=>String(d).trim().toUpperCase()).filter(Boolean),...((tsFile&&tsFile.drivers)||[]),cur.drv].filter(Boolean))];
+      ds.innerHTML=ns.map(n=>{ const c=Object.keys((((tsFile||{}).days||{})[cur.date]||{})[n]||{}).length; return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
+    const M=tsModel(cur.date,cur.drv), ro=!!window.IAT_ARCHIVE||tsLocked(M.load), dis=ro?' disabled':'';
+    const u=(p,q)=>tsU(p,q);
+    let h='';
+    if(!tsFile) h+=`<div class="ts-note">The list of orders comes from the quotations app on the laptop (OneDrive ${TS_FILE}). Not read yet - sign in to OneDrive (☁) on this device.</div>`;
+    else if(tsFile.from&&cur.date<tsFile.from) h+=`<div class="ts-note">Orders come here by themselves from ${tsE(tsFile.from.split('-').reverse().join('/'))} on (earlier days had their quotations already). Extra can be typed and sent for any day.</div>`;
+    if(tsLocked(M.load)) h+=`<div class="ts-note" style="border-color:var(--amber)">🚛 ${tsE(M.load.name||'')} is <b>${tsE(M.load.status)}</b> in Odoo: this page cannot change it any more. Change it in Odoo by hand.</div>`;
+    // ── the orders, one by one ──
+    h+=`<div class="ts-h">Orders of ${tsE(cur.drv)} · ${tsE(cur.date.split('-').reverse().join('/'))} <span class="badge">${M.ords.length}</span></div>`;
+    if(!M.ords.length) h+=`<div class="ts-note">No orders for ${tsE(cur.drv)} on this day${cur.drv!=='KHALID'&&!/khal/i.test(cur.drv)?' (orders come by themselves only from Khalid\'s number - type the Extra below)':''}.</div>`;
+    M.ords.forEach(o=>{
+      const sm=tsJ(o.msg);
+      h+=`<div class="ts-card${o.off||o.cancelled?' ts-off':''}"><div class="ts-ch"><b>${tsE(o.num?'#'+o.num+' ':'')}${tsE(o.customer)}</b>
+        <span class="ts-why">${tsE(o.why)}</span>
+        ${o.cancelled?'<span class="ts-tag">❌ cancelled on WhatsApp</span>':o.missing?'<span class="ts-tag">not in IAT Orders (yet)</span>':`<button class="btn btn-sm"${dis} onclick='tsOff(${sm})'>${o.off?'↩ load it':'✕ not loaded'}</button>`}</div>`;
+      if(o.lines.length) h+=`<table class="ts-t"><tr><th>Product</th><th>Ordered</th><th>Loaded</th><th></th></tr>`+o.lines.map(l=>{
+        const k=tsJ(l.key);
+        const ld=l.x?`<span class="ts-x">not loaded</span>`:`<input type="number" step="0.5" min="0" inputmode="decimal" value="${tsF(l.load)}"${dis||o.off||o.cancelled?' disabled':''} onchange='tsSetQ(${sm},${k},this.value,${l.add?tsJ(l.add):'null'})'> ${u(l.product,l.load)}`;
+        const was=l.add?'<span class="ts-tag">added</span>':(l.changed&&!l.x?`<s>${tsF(l.qty)}</s>`:'');
+        return `<tr class="${l.x?'ts-lx':''}${l.changed?' ts-ch2':''}"><td>${tsE(tsPK(l.product,l.size))}</td><td>${l.add?'-':tsF(l.qty)+' '+u(l.product,l.qty)} ${was}</td><td>${ld}</td>
+          <td><button class="btn btn-sm"${dis} onclick='tsX(${sm},${k},${l.add?tsJ(l.add):'null'})'>${l.x?'↩':'✕'}</button></td></tr>`; }).join('')+`</table>`;
+      if(!ro&&!o.off&&!o.cancelled&&!o.missing) h+=tsAddRow('tsA'+o.msg.replace(/\W/g,''),`tsAdd(${tsE(JSON.stringify(o.msg))},'tsA${o.msg.replace(/\W/g,'')}')`);
+      h+=`</div>`;
+    });
+    // ── extra ──
+    h+=`<div class="ts-h">➕ Extra for ${tsE(cur.drv)}</div><div class="ts-card">`;
+    const exU=ro?[]:M.usual;
+    if(M.extra.length||exU.length) h+=`<table class="ts-t"><tr><th>Product</th><th>Qty</th><th></th></tr>`+M.extra.map(l=>`<tr><td>${tsE(tsPK(l.product,l.size))}</td>
+      <td><input type="number" step="0.5" min="0" inputmode="decimal" value="${tsF(l.load)}"${dis} onchange='tsExQ(${tsJ(l.id)},this.value)'> ${u(l.product,l.load)}</td>
+      <td><button class="btn btn-sm"${dis} onclick='tsExDel(${tsJ(l.id)})'>✕</button></td></tr>`).join('')+exU.map(x=>`<tr class="ts-us"><td>${tsE(tsPK(x.product,x.size))}</td>
+      <td><input type="number" step="0.5" min="0" inputmode="decimal" placeholder="-" onchange='tsUsQ(${tsJ(x.product)},${tsJ(x.size)},this.value)'> ${u(x.product,2)}</td>
+      <td><button class="btn btn-sm" title="take it off the list" onclick='tsUsDel(${tsJ(x.product)},${tsJ(x.size)})'>✕</button></td></tr>`).join('')+`</table>`;
+    else h+=`<div class="ts-note" style="margin:0 0 6px">No extra yet.</div>`;
+    if(exU.length) h+=`<div class="ts-why" style="margin:2px 0 4px">Usual products of ${tsE(cur.drv)}: type only the quantity, empty = not sent.</div>`;
+    if(!ro) h+=tsAddRow('tsEx','tsExAdd()');
+    h+=`</div>`;
+    if(M.wa.length) h+=`<div class="ts-note">Also in the truck-loads group for ${tsE(cur.drv)} this day (they go in the same Truck Sale): `+M.wa.map(w=>`<b>${tsE(w.time)}</b> ${(w.lines||[]).map(tsE).join(', ')}`).join(' · ')+`</div>`;
+    // ── total load: customers across, products down ──
+    const cols=M.live;
+    h+=`<div class="ts-h">🚚 Total load</div><div class="ts-wrap"><table class="ts-tot"><tr><th class="ts-st">Product</th>${cols.map(o=>`<th>${tsE(o.customer)}${o.num?'<br><small>#'+tsE(o.num)+'</small>':''}</th>`).join('')}<th>Extra</th><th class="ts-tt">TOTAL</th></tr>`;
+    if(!M.prodRows.length) h+=`<tr><td class="ts-st" colspan="${cols.length+3}">Nothing to load yet.</td></tr>`;
+    M.prodRows.forEach(r=>{
+      h+=`<tr><td class="ts-st">${tsE(r.pk)}</td>`+cols.map(o=>{ const c=r.cells[o.msg]; if(!c) return '<td></td>';
+        return `<td>${c.ch&&Math.abs(c.o-c.q)>1e-9?`<s>${tsF(c.o)}</s> `:''}${c.q?tsF(c.q):(c.o?'0':'')}</td>`; }).join('')+
+        `<td>${r.extra?tsF(r.extra):''}</td><td class="ts-tt"><b>${tsF(r.total)}</b> <small>${u(r.product,r.total)}</small></td></tr>`;
+    });
+    h+=`</table></div>`;
+    // ── send ──
+    const sent=M.st.sent||null, same=sent&&sent.sig===M.sig;
+    h+=`<div class="ts-card ts-send"><div>${M.load?tsStatusTxt(M.load):sent?'⏳ sent - waiting for the quotations app on the laptop':'Not sent yet.'}
+      ${sent?`<div class="ts-why">sent ${new Date(sent.at+4*3600000).toISOString().slice(11,16)}${same?'':' · <b style="color:var(--amber)">changed since - send again</b>'}</div>`:''}</div>
+      <button class="btn btn-teal"${dis||(!M.lines.length&&!sent)?' disabled':''} onclick="tsSend()">🚚 ${sent?'Send again':'Send to truck'}</button></div>`;
+    body.innerHTML=h;
+  }
+  window.tsRender=tsRender;
+  window.tsSetDrv=v=>{ LS.set('iat_ts_drv',String(v||'')); tsRender(); };
+  const tsNow=()=>tsCur();
+  window.tsSetQ=(msg,key,v,addId)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); const q=v===''?null:Math.max(0,Number(v)||0);
+    if(addId){ const a=x.adds.find(a=>a.id===addId); if(a) a.qty=q||0; }
+    else { const e=x.edits[key]||{}; e.q=q; x.edits[key]=e; const M=tsModel(c.date,c.drv), l=M.ords.flatMap(o=>o.lines).find(l=>l.key===key); if(l&&!e.x&&(q==null||Math.abs(q-l.qty)<1e-9)) delete x.edits[key]; }
+    tsSave(); tsRender(); };
+  window.tsX=(msg,key,addId)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv);
+    if(addId){ x.adds=x.adds.filter(a=>a.id!==addId); }
+    else { const e=x.edits[key]||{}; e.x=!e.x; x.edits[key]=e; if(!e.x&&e.q==null) delete x.edits[key]; }
+    tsSave(); tsRender(); };
+  window.tsOff=msg=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); if(x.off[msg]) delete x.off[msg]; else x.off[msg]=1; tsSave(); tsRender(); };
+  function tsPick(id){
+    const p=(document.getElementById(id+'P')||{}).value||'', s=(document.getElementById(id+'S')||{}).value||'', q=Number((document.getElementById(id+'Q')||{}).value||0);
+    if(!p){ toast('Choose the product','err'); return null; }
+    if(!(q>0)){ toast('Type the quantity','err'); return null; }
+    return {id:'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),product:p,size:isCHK(p)?s:'',qty:q};
+  }
+  window.tsAdd=(msg,id)=>{ const a=tsPick(id); if(!a) return; const c=tsNow(), x=tsTouch(c.date,c.drv); a.msg=msg; x.adds.push(a); tsSave(); tsRender(); };
+  window.tsExAdd=()=>{ const a=tsPick('tsEx'); if(!a) return; const c=tsNow(), x=tsTouch(c.date,c.drv); x.extra.push(a); tsLearn(c.drv,[a],false); tsSave(); tsRender(); };
+  window.tsUsQ=(product,size,v)=>{ const q=Math.max(0,Number(v)||0); if(!q) return; const c=tsNow(), x=tsTouch(c.date,c.drv);
+    x.extra.push({id:'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),product,size:size||'',qty:q}); tsSave(); tsRender(); };
+  window.tsUsDel=(product,size)=>{ const c=tsNow(), I=tsItems(c.drv); const pk=tsPK(product,size); delete I.p[pk]; I.gone[pk]=1; I.at=Date.now(); tsSave(); tsRender(); };
+  window.tsExQ=(id,v)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), a=x.extra.find(a=>a.id===id); if(a) a.qty=Math.max(0,Number(v)||0); tsSave(); tsRender(); };
+  window.tsExDel=id=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); x.extra=x.extra.filter(a=>a.id!==id); tsSave(); tsRender(); };
+  window.tsSend=()=>{
+    const c=tsNow(), M=tsModel(c.date,c.drv);
+    if(window.IAT_ARCHIVE||tsLocked(M.load)) return;
+    const txt=M.lines.map(l=>tsF(l.qty)+' '+tsU(l.product,l.qty)+' '+tsPK(l.product,l.size)).join('\n');
+    confDlg(`Send to the Truck Sale of ${c.drv} for ${c.date.split('-').reverse().join('/')}?\n\n${txt||'(nothing - the load from this page is taken off)'}\n\nOdoo gets it as Draft; the truck-loads group gets a summary.`,async()=>{
+      try{
+        const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
+        const at=Date.now();
+        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
+        const r=await fetch(G+TS_DIR+'/'+c.date+'_'+c.drv.replace(/[^A-Z0-9]+/g,'_')+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(!r.ok) throw new Error('OneDrive '+r.status);
+        const x=tsTouch(c.date,c.drv); x.sent={at,sig:M.sig}; tsLearn(c.drv,M.extra.filter(l=>l.load>0),true); tsSave();
+        toast('🚚 Sent - the laptop makes the Truck Sale in a minute','ok'); tsRender();
+        setTimeout(()=>tsRead(true),40000); setTimeout(()=>tsRead(true),90000);
+      }catch(e){ toast('⚠ Not sent: '+(e.message||e),'err'); }
+    });
+  };
+  setTimeout(()=>tsRead(true),4000); setInterval(()=>tsRead(false),30000);
+  setTimeout(tsBadge,1600);
+
   // ── TENDER: same logic as the app's tender AI import, without the popup/textarea ──
   const TENDER_UNREAD='? check';               // product of a tender line that could not be read (the order is kept, staff fix it)
   function importTender(o,force){
@@ -10400,7 +10673,7 @@ document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} })
 const LIVE=(()=>{
   const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
   const V='10.12.0', COL='iat';
-  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap'];
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap','iat_ts'];
   const KSET=new Set(KEYS);
   const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
   let fb=null, db=null, auth=null, unsub=null, user=null;
@@ -10449,6 +10722,7 @@ const LIVE=(()=>{
   function apply(k,val){ applying=true; try{ apply0(k,val); } finally { applying=false; } }
   function apply0(k,val){
     if(k==='iat_drvmap'){ try{ drvMapIn(val); }catch(e){ console.warn('drvmap in',e); } return; }   // merged entry by entry, never replaced
+    if(k==='iat_ts'){ try{ if(window.tsIn) window.tsIn(val); }catch(e){ console.warn('truck sales in',e); } return; }   // per driver/day: the newer one wins
     try{localStorage.setItem(k,JSON.stringify(val));}catch{}
     switch(k){
       case 'iat_orders': orders=val||[]; break;
@@ -10488,6 +10762,7 @@ const LIVE=(()=>{
       else if(p==='combined-qty') call('renderCombinedQtyPage');
       else if(p==='report') call('renderReportPage');
       else if(p==='dispatch') call('renderDispatch');
+      else if(p==='truck') call('tsRender');
       else if(p==='wa-send') call('initWASend');
       else if(p==='settings'){ call('renderSettC'); call('renderSettP'); call('renderSettD'); call('renderSettTP'); call('renderCustGroupList'); }
     },400);
@@ -10530,7 +10805,7 @@ const LIVE=(()=>{
         // changes made here before the newest data arrived were made on old data: the server wins
         const lost=[...pending.keys()].filter(k=>snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
         lost.forEach(k=>pending.delete(k));
-        if(lost.some(k=>k!=='iat_drvmap')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
+        if(lost.some(k=>k!=='iat_drvmap'&&k!=='iat_ts')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
         snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)) return; see(k,d.data().ts); const raw=d.data().v; if(raw===localStorage.getItem(k)) return;
           let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
         if(changed) refresh();
