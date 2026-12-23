@@ -8787,6 +8787,7 @@ function sendDriversWhatsAppFromPage(){
         for(const x of freshDay){
           if(x.cancelled&&x.printedAt&&!x.cancelPrinted&&x.day===fdToday()){ fdPrintNow(x,false,true); continue; }      // it was printed: now a CANCELLED sheet for the same F number
           if(x.cancelled||x.day!==fdToday()) continue;
+          if(!x.printedAt&&Date.now()-(x.at||0)>3*3600*1000){ x.printedAt=Date.now(); x.noAuto=true; fdSave(); continue; }       // old message found late (app was off): never auto-print a pile, 🖨 Print again is there
           if(!x.printedAt&&(x.tok||Date.now()-(x.importedAt||(x.importedAt=Date.now()))>FD_WAIT)) fdPrintNow(x,!!x.edited);
         }
       }else if(ch) fdSave();
