@@ -1429,6 +1429,7 @@ let drivers=LS.get('iat_d',[]);
 let priceGroups=LS.get('iat_pg',[]); // [{id,name,prices:{product:price},unit:{product:'kg'|'tray'}}]
 let custGroups=LS.get('iat_cg',{});  // {customer: groupId}
 let invoices=LS.get('iat_inv',[]);   // saved invoices
+const TENDER_IN_TRAYS='IN TRAYS';   // note of a KG tender line packed in trays ("5 kg tender breast ( in trays)")
 const DTP=["KG","Zaki 400gr","Zaki 450gr","Zaki 500gr","Chickenco 400gr","Chickenco 450gr","Chickenco 500gr"];
 let tenderProds=LS.get('iat_tp',DTP);
 let tenderOrders=LS.get('iat_to',[]);
@@ -5527,7 +5528,7 @@ function mergeTenderToOrders(){
   tenderOrders.forEach(o=>{
     if(!custNums.has(o.customer)){num++;custNums.set(o.customer,num);}
     const custName=(o.customer||'')+' tender';
-    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`,num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||'',...(o.late?{late:o.late,lateDrv:o.lateDrv||'',lateWhy:o.lateWhy||''}:{})});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
+    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`+(String(o.note||'').includes(TENDER_IN_TRAYS)?' · '+TENDER_IN_TRAYS:''),num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||'',...(o.late?{late:o.late,lateDrv:o.lateDrv||'',lateWhy:o.lateWhy||''}:{})});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
   });
   saveOrders();
   toast(`✓ ${tenderOrders.length} rows added to Orders`,'ok');
@@ -6244,7 +6245,8 @@ function renderTOrdersPage(){
             <input type="number" min="1" step="1" value="${o.qty}" onchange="setTOQ(${o.idx},this.value)" style="width:46px;height:26px;padding:2px;border:none;text-align:center;font-weight:700;font-size:.88rem;background:transparent;color:#fcd34d;font-family:var(--mono)"/>
             <button onclick="adjTO(${o.idx},1)" style="padding:4px 9px;background:transparent;border:none;cursor:pointer;color:var(--amber);font-weight:800;font-size:1rem">+</button>
           </div>
-          <span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:600;flex-shrink:0">trays</span>
+          <span style="font-size:.68rem;color:var(--teal);font-family:var(--mono);font-weight:600;flex-shrink:0">${/kg/i.test(o.product||'')?'kg':'trays'}</span>
+          ${/kg/i.test(o.product||'')&&/\btrays?\b/i.test(o.note||'')?`<span title="KG packed in trays" style="flex-shrink:0;padding:3px 6px;background:rgba(251,146,60,.18);border:1.5px solid rgba(251,146,60,.6);border-radius:5px;color:#fb923c;font-weight:800;font-size:.66rem">🟧 IN TRAYS</span>`:''}
           <input type="text" placeholder="Note" value="${o.note||''}" onchange="setTONote(${o.idx},this.value)" style="width:70px;padding:3px 5px;border:1px solid var(--b2);border-radius:4px;font-size:.65rem;background:var(--s1);color:var(--muted);outline:none"/>
         </div>`).join('')}
     </div>`}));
@@ -9089,11 +9091,18 @@ function sendDriversWhatsAppFromPage(){
   const TENDER_UNREAD='? check';               // product of a tender line that could not be read (the order is kept, staff fix it)
   function importTender(o,force){
     const lines=(o.text||'').split('\n').map(l=>l.replace(/\*/g,'').trim()).filter(Boolean);
-    const ci=lines.findIndex(l=>!/^\d/.test(l));
-    if(ci<0) throw new Error('no customer line');
+    let ci=lines.findIndex(l=>!/^\d/.test(l));
+    // no customer line ("125 trays tender breast 400" from Khalid = his own extra load): it comes in under "<sender> extra"
+    // with a warning, instead of being refused (12-23: Khalid's extra did not reach the app)
+    let noName='';
+    if(ci<0){
+      const who=/@|^\s*\+?\d/.test(String(o.sender||''))?'':String(o.sender||'').replace(/[^A-Za-z\u0600-\u06FF ]/g,' ').trim().split(/\s+/)[0]||'';
+      if(!who) throw new Error('no customer line');
+      noName=who.charAt(0).toUpperCase()+who.slice(1)+' extra'; lines.unshift(noName); ci=0;
+    }
     const custLine=lines[ci].replace(/\btender\b/gi,'').replace(/in vacuum.*/gi,'').replace(/\(\s*\d+.*?\)/g,'').replace(/\([^)]*\)/g,'').trim();
     if(custLine.length<2) throw new Error('no customer name');
-    const cust=learnLookup('c',custLine)||rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine;
+    const cust=noName?(learnLookup('c',noName)||noName):(learnLookup('c',custLine)||rulesCustomer(lines[ci])||rulesCustomer(custLine)||matchCustomer(custLine)||custLine);   // "<sender> extra" is never fuzzy-matched (it would join his main load)
     const out=[], unread=[];
     for(const line of lines){
       const m=line.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
@@ -9102,16 +9111,21 @@ function sendDriversWhatsAppFromPage(){
       const rest=m[2], low=line.toLowerCase();
       // a ( ) note without numbers is packing, not the product: "5 kg tender breast ( in trays)" = KG + note "in trays" (same as the quotations app)
       const bnotes=[], bare=line.replace(/\(([^()\d]*)\)/g,(s0,t)=>{ if(t.trim()) bnotes.push(t.trim()); return ' '; });
+      // "kg tender breast ( in trays)" / "kg tender in tray": stays KG (Odoo TENDER CHICKEN BREAST) but is packed in trays: note IN TRAYS, shown big
+      let inTray=false;
+      for(let i=bnotes.length-1;i>=0;i--) if(/^\s*(?:packed\s+)?(?:in|en)\s*(?:the\s*)?trays?\s*$/i.test(bnotes[i])){ bnotes.splice(i,1); inTray=true; }
+      const bare2=bare.replace(/\b(?:in|en)\s*(?:the\s*)?trays?\b/gi,()=>{ inTray=true; return ' '; });
       let product='', tnote=bnotes.join(' · ');
       for(const p of tenderProds){ if(p!=='KG' && low.includes(p.toLowerCase())){product=p;break;} }
       if(!product){
         // same rule in the quotations app: the brand written wins (Chickenco if it says Chickenco), trays with a size and no brand = Zaki, kg = KG
-        const isKG=/\b(kg|kgs)\b/i.test(bare) && !/tray/i.test(bare);
+        const isKG=/\b(kg|kgs)\b/i.test(bare2) && !/tray/i.test(bare2);
         const g=rest.match(/(?:^|\D)(\d{3,4})\s*(?:gm|gr|g)\b/i)||rest.match(/(?:^|\D)(400|450|500)(?!\d)/);   // "chickenco400gm" too (unify 12-19)
         const br=/chicken\s*-?\s*c[o0]|chickenko|chickelco/i.test(rest)?'Chickenco':/zaki/i.test(rest)?'Zaki':'';
         if(isKG&&(!br||!g)){ product='KG'; if(br) tnote=[br,tnote].filter(Boolean).join(' · '); }   // "2 kg tender chickenco" = KG + note (same in the quotations app)
         else if(g){const gr=parseInt(g[1]);product=[400,450,500].includes(gr)?(br||'Zaki')+' '+gr+'gr':(tenderProds.find(p=>p.includes(String(gr)))||('Tender '+gr+'gr'));}
       }
+      if(product==='KG'&&inTray) tnote=[TENDER_IN_TRAYS,tnote].filter(Boolean).join(' · ');
       if(!product){ unread.push({line,qty}); continue; }   // one line not read does not drop the whole order: it goes on the order as a note (the quotations app asks #K)
       out.push({product,qty,note:tnote});
     }
@@ -9119,6 +9133,7 @@ function sendDriversWhatsAppFromPage(){
     if(!out.length&&unread.length) unread.forEach(u=>out.push({product:TENDER_UNREAD,qty:u.qty,note:'⚠ not read: '+u.line}));
     else if(unread.length) out[0].note=[out[0].note,'⚠ not read: '+unread.map(u=>u.line).join(' / ')].filter(Boolean).join(' · ');
     if(!out.length) throw new Error('no tender items parsed');
+    if(noName) out[0].note=['⚠ no customer name in the message - check',out[0].note].filter(Boolean).join(' · ');
     if(!force&&ageMin(o)>LATE_MIN&&dupTender(cust,out)) throw dupErr();
     let maxNum=nextTenderNum();
     const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
@@ -9131,7 +9146,7 @@ function sendDriversWhatsAppFromPage(){
     if(typeof renderTenderOrdersList==='function') renderTenderOrdersList();
     const unk=!customers.includes(cust);
     const bad=out.some(it=>it.product===TENDER_UNREAD);
-    toast('📥 Tender '+cust+': '+out.length+' items'+(bad?' ⚠ not read - fix the product':'')+(unk?' ⚠ customer not in list':''),(unk||bad)?'err':'ok');
+    toast('📥 Tender '+cust+': '+out.length+' items'+(noName?' ⚠ no customer name - check':'')+(bad?' ⚠ not read - fix the product':'')+(unk?' ⚠ customer not in list':''),(unk||bad||noName)?'err':'ok');
   }
 
 
