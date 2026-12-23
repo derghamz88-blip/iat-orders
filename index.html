@@ -8724,26 +8724,27 @@ function sendDriversWhatsAppFromPage(){
     if(items.some(x=>!(x.qty>0)||x.qty>1000)) throw new Error('odd quantity - add by hand');
     return {customer:items[0].customer,items:items.map(x=>({product:x.product,qty:x.qty||1,size:x.size||'',note:x.note||''}))};
   }
-  function fdSheet(x,again){
+  function fdSheet(x,again,cancelled){
     const e=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     const lines=x.items.map(i=>`<div class="l">${e(i.qty)} kg ${e(i.product)}${i.size?' '+e(i.size)+' g':''}${i.note?' <span class="nt">('+e(i.note)+')</span>':''}</div>`).join('');
     const num=x.tok?e(x.tok):'--';
     // like the WhatsApp message, in big type, ALWAYS one A4 page: the script shrinks the type only when the order is long
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Fresh ${num}</title><style>@page{size:A4;margin:12mm}html,body{margin:0}body{font-family:Arial,sans-serif;color:#000;font-size:44px;line-height:1.25}
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Fresh ${num}</title><style>@page{size:A4;margin:12mm}html,body{margin:0}#p{width:186mm}body{font-family:Arial,sans-serif;color:#000;font-size:44px;line-height:1.25}
     .top{display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid #000;padding-bottom:6px;margin-bottom:12px}.tag{font-weight:900;letter-spacing:2px}.num{font-weight:900;font-size:1.6em}
     .c{font-weight:900;margin:6px 0}.sub{font-size:.5em;color:#333;margin-bottom:10px}.l{padding:4px 0;border-bottom:1px solid #aaa;font-weight:bold}.nt{font-weight:normal}
-    .warn{margin-top:14px;border:3px dashed #000;padding:6px;font-weight:bold;font-size:.5em}</style></head><body><div id="p">
-    <div class="top"><div class="tag">FRESH ${again?'<small>(EDITED)</small>':''}</div><div class="num">${num}</div></div>
+    .canc{border:5px solid #000;font-weight:900;text-align:center;padding:8px;margin:10px 0}.strike{text-decoration:line-through;color:#444}.warn{margin-top:14px;border:3px dashed #000;padding:6px;font-weight:bold;font-size:.5em}</style></head><body><div id="p">
+    <div class="top"><div class="tag">${cancelled?'CANCELLED':'FRESH'} ${again&&!cancelled?'<small>(EDITED)</small>':''}</div><div class="num">${num}</div></div>
     <div class="c">${e(x.customer)}</div><div class="sub">${e(x.day.split('-').reverse().join('/'))} · arrived ${fdHM(x.at)}</div>
-    ${lines}
+    ${cancelled?'<div class="canc">CANCELLED - DO NOT PREPARE</div>':''}<div class="${cancelled?'strike':''}">${lines}</div>
     ${x.tok?'':'<div class="warn">No F number yet (the quotations app did not give it in time) - identify this order by the arrival time.</div>'}
-    </div><script>(function(){var b=document.body,h=Math.floor((297-24)*96/25.4)-10,s=44;while(s>10&&document.getElementById('p').scrollHeight>h){s-=2;b.style.fontSize=s+'px';}})();<\/script></body></html>`;
+    </div><script>(function(){var b=document.body,h=Math.floor((297-24)*96/25.4)-10,s=96;b.style.fontSize=s+'px';while(s>10&&document.getElementById('p').scrollHeight>h){s-=2;b.style.fontSize=s+'px';}})();<\/script></body></html>`;
   }
-  function fdPrintNow(x,again){
-    const f=document.createElement('iframe'); f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-    document.body.appendChild(f); f.srcdoc=fdSheet(x,again);
+  function fdPrintNow(x,again,cancelled){
+    const f=document.createElement('iframe'); f.style.cssText='position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+    document.body.appendChild(f); f.srcdoc=fdSheet(x,again,cancelled);
     f.onload=()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ toast('⚠ Print failed: '+e.message,'err'); } setTimeout(()=>f.remove(),60000); };
-    x.printedAt=Date.now(); x.printedTok=x.tok||''; fdSave();
+    if(cancelled){ x.cancelPrinted=Date.now(); } else { x.printedAt=Date.now(); x.printedTok=x.tok||''; }
+    fdSave();
   }
   async function fdTokens(t,force){
     if(!force&&Date.now()-fdToksAt<15000) return;
@@ -8751,7 +8752,14 @@ function sendDriversWhatsAppFromPage(){
     const j=await readJSON(FD_TOK_FILE,t).catch(()=>null);
     if(j&&j.days){ fdToks={}; Object.values(j.days).forEach(d=>Object.assign(fdToks,d)); }
     let ch=false;
-    freshDay.forEach(x=>{ const k=fdToks[waMsg(x.waId)]; if(k&&x.tok!==k){ x.tok=k; ch=true; } });
+    const gone=new Set(j&&Array.isArray(j.cancelled)?j.cancelled:[]);
+    freshDay.forEach(x=>{
+      const k=fdToks[waMsg(x.waId)]; if(k&&x.tok!==k){ x.tok=k; ch=true; }
+      if(!j||!j.days) return;
+      const g=gone.has(waMsg(x.waId));
+      if(g&&!x.cancelled){ x.cancelled=true; x.waCancel=true; ch=true; toast('❌ Fresh '+(x.tok||'')+' '+x.customer+': cancelled on WhatsApp','warn'); }     // X / deleted message
+      else if(!g&&x.cancelled&&x.waCancel){ x.cancelled=false; x.waCancel=false; x.printedAt=0; x.cancelPrinted=0; ch=true; }                                    // X removed: back, printed again
+    });
     if(ch) fdSave();
   }
   async function fdPoll(list,t){
@@ -8775,8 +8783,9 @@ function sendDriversWhatsAppFromPage(){
           }
         }
         if(ch) fdSave();
-        if(freshDay.some(x=>!x.cancelled&&!x.printedAt)||Date.now()-fdToksAt>120000) await fdTokens(t,freshDay.some(x=>!x.printedAt));
+        if(freshDay.some(x=>x.day===fdToday())) await fdTokens(t,freshDay.some(x=>!x.cancelled&&!x.printedAt));
         for(const x of freshDay){
+          if(x.cancelled&&x.printedAt&&!x.cancelPrinted&&x.day===fdToday()){ fdPrintNow(x,false,true); continue; }      // it was printed: now a CANCELLED sheet for the same F number
           if(x.cancelled||x.day!==fdToday()) continue;
           if(!x.printedAt&&(x.tok||Date.now()-(x.importedAt||(x.importedAt=Date.now()))>FD_WAIT)) fdPrintNow(x,!!x.edited);
         }
@@ -8799,7 +8808,7 @@ function sendDriversWhatsAppFromPage(){
   }
   window.fdRender=fdRender;
   window.fdReprint=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ fdPrintNow(x,!!x.edited); fdRender(); } };
-  window.fdCancel=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ x.cancelled=!x.cancelled; fdSave(); fdRender(); } };
+  window.fdCancel=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ x.cancelled=!x.cancelled; x.waCancel=false; if(!x.cancelled){ x.printedAt=0; x.cancelPrinted=0; } else x.cancelPrinted=0; fdSave(); fdRender(); } };
   setTimeout(fdBadge,1500);
 
   // ── TENDER: same logic as the app's tender AI import, without the popup/textarea ──
