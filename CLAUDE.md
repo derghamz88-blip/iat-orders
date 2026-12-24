@@ -48,6 +48,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-24: T.Report: "📥 Get from the count" fills Balance at end from the inventory app count of the same date (product CHICKEN BREAST TENDERIZED BAL., kg; second Firebase app on iat-inventory-cbbd5, asks the inventory login once); typing by hand still works. Rule: start = end balance of the day before + returns + Samara used; end = count of that date.
 - 2026-12-24: Fresh tab now syncs through Live (`iat_fd` was missing from the Live key list): phones show the Fresh orders and print state of the main device; merged by message id (`fdIn`).
 - 2026-12-24: Tender import: a message with no customer line comes in as "<sender> extra" (Khalid's extra 125 trays was refused); KG "in trays" lines get note IN TRAYS + orange tag, T.Orders unit shows kg for KG.
 - 2026-12-23: New tab 🚚 Truck Sales: a driver's orders without price list (from the quotations app) + Extra -> total load -> Send to truck (Draft Truck Sale in Odoo via the laptop app).
