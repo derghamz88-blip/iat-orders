@@ -49,6 +49,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-24: Fix kind `renumber` (tender, runner only): the rows of that WhatsApp message get their own new number at the end (note `order 2`); used once for Askim 10 kg that was merged into his earlier #3.
 - 2026-12-24: `fxRenumber` also uses the place in the list (not only arrival time) to find the orders that came after a cancelled one with the same number (Habib 450 stayed T4 after the 300 was cancelled).
 - 2026-12-24: Tender: a later order of the same customer gets its own new number at the end (note `order N`), not the number of his earlier sheet (it was merged into it and the auto-print range re-printed the sheets in between). Same for fix kind `add`.
 - 2026-12-24: Tender: a cancelled order keeps its number; a LATER order of the same customer that shares that number (it came in before the cancel arrived: Habib 300 then 450) gets a new number (`fxRenumber`, runs with the WhatsApp fixes on the runner device).
