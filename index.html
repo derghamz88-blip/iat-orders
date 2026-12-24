@@ -6236,6 +6236,7 @@ function addTenderAIToList(){
   toast('✓ Added to tender','ok');
 }
 
+const tOrdTag=items=>{const m=(items||[]).map(o=>String(o.note||'').match(/\border\s+(\d+)\b/i)).find(Boolean);return m?` <span style="font-size:.62rem;color:#fbbf24;border:1px solid rgba(251,191,36,.5);border-radius:4px;padding:1px 5px;font-weight:800">ORDER ${m[1]}</span>`:'';};
 function renderTOrdersPage(){
   const el=document.getElementById('tOrdersList');
   if(!el)return;
@@ -6261,7 +6262,7 @@ function renderTOrdersPage(){
         <span class="cc-name" style="display:flex;align-items:center;gap:4px;color:#fcd34d">
           <span style="font-family:var(--mono);font-size:.7rem;color:var(--amber);background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.3);border-radius:4px;padding:2px 7px;font-weight:700">#${items[0].num||'?'}</span>
           <span style="cursor:pointer;padding:5px 8px;background:rgba(251,191,36,.1);border-radius:5px;font-size:.78rem;font-weight:700;border:1.5px solid rgba(251,191,36,.35);display:inline-block;color:#fcd34d" onclick="openTCustEdit('${esc(c)}')">
-            👤 ${c}<br/><span style="font-size:.6rem;color:var(--muted);font-weight:400">✏️ Edit</span>
+            👤 ${c}${tOrdTag(items)}<br/><span style="font-size:.6rem;color:var(--muted);font-weight:400">✏️ Edit</span>
           </span>
         </span>
         <button class="cc-del" style="color:var(--red);font-size:.72rem" onclick="delTCust('${esc(c)}')">Remove ✕</button>
@@ -6401,7 +6402,7 @@ function renderTenderViewList(){
       <div class="cc-h" style="background:linear-gradient(90deg,rgba(251,191,36,.12),transparent);border-bottom-color:rgba(251,191,36,.2);padding:7px 10px">
         <div style="display:flex;align-items:center;gap:6px">
           <span style="font-family:var(--mono);font-size:.68rem;color:var(--amber);background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.3);border-radius:4px;padding:2px 7px;font-weight:700">#${data.num||'?'}</span>
-          <span style="font-weight:700;font-size:.78rem;color:#fcd34d">👤 ${cust}</span>
+          <span style="font-weight:700;font-size:.78rem;color:#fcd34d">👤 ${cust}${tOrdTag(data.items)}</span>
         </div>
       </div>
       ${data.items.map(o=>`
