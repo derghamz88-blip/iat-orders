@@ -448,8 +448,13 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 .ts-add{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}.ts-add select,.ts-add input{background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:5px;font-size:.75rem}
 .ld-card{background:var(--s1);border:1px solid var(--b1);border-radius:10px;margin:8px 0;padding:8px}
 .ld-card.off{opacity:.55}.ld-cust{font-weight:700;font-size:.85rem;display:flex;justify-content:space-between;gap:6px;align-items:center}
-.ld-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:8px;padding:6px 0;border-top:1px solid var(--b1);align-items:start}
-.ld-ord{font-size:.78rem}.ld-ord small{color:var(--muted);display:block}
+.ld-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:6px 0;border-top:1px solid var(--b1);align-items:start}
+.ld-ord{font-size:.82rem}.ld-q{font-size:1.05rem;font-weight:800;color:var(--txt);margin-right:4px}
+.ld-val{min-height:38px;border-radius:8px;display:flex;flex-direction:column;justify-content:center;padding:4px 10px;font-size:.95rem;font-weight:800;cursor:pointer}
+.ld-val small{font-size:.65rem;font-weight:400;color:var(--muted)}
+.ld-val.quiet{border:1px dashed var(--b2);color:var(--muted);font-weight:400;font-size:.72rem;align-items:center}
+.ld-val.chg{background:rgba(245,166,35,.16);border:1px solid var(--amber);color:var(--amber)}
+.ld-val.x{background:rgba(239,68,68,.14);border:1px solid var(--red);color:var(--red)}
 .ld-in{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:.72rem}
 .ld-in input,.ld-in select{background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:5px;font-size:.78rem;width:62px}
 .ld-in select{width:auto}.ld-res{font-weight:700;font-size:.8rem;width:100%}
@@ -914,7 +919,7 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
       <input type="date" id="ldDate" onchange="ldRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:5px;font-size:.78rem">
     </div>
   </div>
-  <div style="flex:1;overflow-y:auto;padding:6px 8px 10px" id="ldBody"></div>
+  <div style="flex:1;overflow-y:auto;padding:6px 8px 90px" id="ldBody"></div>
   <div class="ld-bar"><div id="ldSum" style="font-size:.78rem"></div><button class="btn btn-teal" onclick="ldSend()">📤 Review &amp; send</button></div>
 </div>
 <div class="page" id="pg-tender-orders">
@@ -9159,7 +9164,7 @@ function sendDriversWhatsAppFromPage(){
     return {date,st,list,changed:list.filter(g=>g.changed)};
   }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
-  let ldKeys=[], ldGks=[];
+  let ldKeys=[], ldGks=[]; const ldOpen=new Set();
   window.ldRender=()=>{
     const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=hdrDate();
     const c=ldCur(), M=ldModel(c.date,c.fam), body=document.getElementById('ldBody'); if(!body) return;
@@ -9167,7 +9172,7 @@ function sendDriversWhatsAppFromPage(){
     const sent=(M.st.sent||{});
     let h=sent.at?`<div style="font-size:.72rem;color:var(--teal);padding:4px 2px">✅ last sent ${new Date(sent.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${sent.sig!==ldSig(M)?' · <b style="color:var(--amber)">changed since</b>':''}</div>`:'';
     if(!M.list.length) h+='<div class="empty"><div class="ei">📦</div><p>No orders for this day.</p></div>';
-    if(M.list.length) h+='<div class="ld-line" style="border:0;font-size:.65rem;font-family:var(--mono);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;padding:2px 8px 0"><div>Ordered</div><div>Loaded (same as ordered until you change it)</div></div>';
+    if(M.list.length) h+='<div class="ld-line" style="border:0;font-size:.65rem;font-family:var(--mono);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;padding:2px 8px 0"><div>Ordered</div><div>Changes</div></div>';
     M.list.forEach(g=>{
       const gi=ldGks.push(g.gk)-1;
       h+=`<div class="ld-card${g.off?' off':''}"><div class="ld-cust"><span>${tsE(g.num)} ${tsE(g.customer)}</span><button class="btn btn-sm${g.off?' btn-teal':''}" onclick="ldOff(${gi})">${g.off?'↩ back':'✕ order not loaded'}</button></div>`;
@@ -9180,8 +9185,14 @@ function sendDriversWhatsAppFromPage(){
         else if(m==='ctn') ctl=`<select onchange="ldIn(${ki},'sz',this.value)">${szOpts}</select><input type="number" min="1" inputmode="numeric" value="${tsE(e.per||10)}" oninput="ldIn(${ki},'per',this.value)" title="pieces per carton"> pcs/ctn <input type="number" min="0" inputmode="decimal" value="${e.n!=null?tsE(e.n):''}" placeholder="ctns" oninput="ldIn(${ki},'n',this.value)"> ctn`;
         else ctl=`<select onchange="ldIn(${ki},'sz',this.value)">${szOpts}</select><input type="number" min="0" inputmode="numeric" value="${e.n!=null?tsE(e.n):''}" placeholder="pcs" oninput="ldIn(${ki},'n',this.value)"> pcs`;
         const tabs=chick&&!g.off?['kg','ctn','pcs'].map(x=>`<button class="btn btn-sm${m===x?' btn-teal':''}" onclick="ldMode(${ki},'${x}')">${x}</button>`).join(''):'';
-        h+=`<div class="ld-line${l.x?' x':l.changed?' chg':''}" id="ldL${ki}"><div class="ld-ord">${tsE(l.product)}${l.size?' '+tsE(l.size)+' g':''}<small>ordered ${tsF(l.qty)} ${tsE(l.unit)}</small></div>
-          <div class="ld-in">${g.off?'<span style="color:var(--red)">not loaded</span>':tabs+ctl+`<button class="btn btn-sm${l.x?' btn-teal':''}" onclick="ldX(${ki})">${l.x?'↩':'✕'}</button>`}<div class="ld-res" id="ldR${ki}">${ldResTxt(l,g.off)}</div></div></div>`;
+        const op=ldOpen.has(l.key)&&!g.off, det=l.e&&l.e.m&&l.e.m!=='kg'?ldDetail(l.e,l):'';
+        let right;
+        if(g.off) right='<div class="ld-val x">not loaded</div>';
+        else if(op) right=`<div class="ld-in">${tabs+ctl}<button class="btn btn-sm${l.x?' btn-teal':''}" onclick="ldX(${ki})">${l.x?'↩ loaded':'✕ not loaded'}</button><div class="ld-res" id="ldR${ki}">${ldResTxt(l,g.off)}</div><div style="width:100%;display:flex;gap:6px"><button class="btn btn-teal btn-sm" onclick="ldOpenT(${ki})">Done</button><button class="btn btn-sm" onclick="ldReset(${ki})">↺ as ordered</button></div></div>`;
+        else if(l.x) right=`<div class="ld-val x" onclick="ldOpenT(${ki})">not loaded</div>`;
+        else if(l.changed) right=`<div class="ld-val chg" onclick="ldOpenT(${ki})">${tsF(l.load)} ${tsE(l.unit)}${det?'<small>'+tsE(det)+'</small>':''}</div>`;
+        else right=`<div class="ld-val quiet" onclick="ldOpenT(${ki})">change</div>`;
+        h+=`<div class="ld-line${l.x?' x':l.changed?' chg':''}" id="ldL${ki}"><div class="ld-ord"><span class="ld-q">${tsF(l.qty)} ${tsE(l.unit)}</span> ${tsE(l.product)}${l.size?' '+tsE(l.size)+' g':''}</div>${right}</div>`;
       });
       h+='</div>';
     });
@@ -9230,6 +9241,8 @@ function sendDriversWhatsAppFromPage(){
     const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={}), r=ldLine(ki);
     e.m=m; if(!e.sz) e.sz=(r&&r.l.size)||'1100'; if(!e.per) e.per=10; delete e.x; e.t=st.at=Date.now(); ldSave(); ldRender();
   };
+  window.ldOpenT=ki=>{ const k=ldKeys[ki]; if(ldOpen.has(k)) ldOpen.delete(k); else ldOpen.add(k); ldRender(); };
+  window.ldReset=ki=>{ const c=ldCur(), k=ldKeys[ki], st=ldEntry(c.date,true); delete st.e[k]; st.at=Date.now(); ldOpen.delete(k); ldSave(); ldRender(); };
   window.ldX=ki=>{ const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'}); e.x=!e.x; e.t=st.at=Date.now(); ldSave(); ldRender(); };
   window.ldOff=gi=>{ const c=ldCur(), gk=ldGks[gi], st=ldEntry(c.date,true); st.off[gk]={on:!(st.off[gk]&&st.off[gk].on),t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
   window.ldSend=()=>{
