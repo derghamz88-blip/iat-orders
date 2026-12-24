@@ -9248,9 +9248,10 @@ function sendDriversWhatsAppFromPage(){
   window.ldSend=()=>{
     const c=ldCur(), M=ldModel(c.date,'all');
     if(window.IAT_ARCHIVE) return;
-    if(!M.changed.length){ toast('Nothing changed - all as ordered','err'); return; }
-    const txt=M.changed.map(g=>g.off?`✕ ${g.num} ${g.customer}: whole order not loaded`:`${g.num} ${g.customer}\n`+g.lines.filter(l=>l.changed).map(l=>`   ${l.x?'✕ not loaded':tsF(l.qty)+' → '+tsF(l.load)+' '+l.unit+(l.e&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':'')}  ${tsPK(l.product,l.size)}`).join('\n')).join('\n\n');
-    confDlg(`Send these ${M.changed.length} changes for ${c.date.split('-').reverse().join('/')}?\n\n${txt}\n\nOnly changed orders are sent. Quotations already confirmed are not changed by this.`,async()=>{
+    const clearing=!M.changed.length;                // nothing changed now: only allowed to undo an earlier send (the quotations go back to the ordered quantities)
+    if(clearing&&!((M.st.sent||{}).sig&&M.st.sent.sig!==ldSig(M))){ toast('Nothing changed - all as ordered','err'); return; }
+    const txt=clearing?'(no changes - everything as ordered)':M.changed.map(g=>g.off?`✕ ${g.num} ${g.customer}: whole order not loaded`:`${g.num} ${g.customer}\n`+g.lines.filter(l=>l.changed).map(l=>`   ${l.x?'✕ not loaded':tsF(l.qty)+' → '+tsF(l.load)+' '+l.unit+(l.e&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':'')}  ${tsPK(l.product,l.size)}`).join('\n')).join('\n\n');
+    confDlg((clearing?`UNDO the earlier send for ${c.date.split('-').reverse().join('/')}?\n\nNothing is changed now, so the quotations go back to the ordered quantities.`:`Send these ${M.changed.length} changes for ${c.date.split('-').reverse().join('/')}?\n\n${txt}\n\nOnly changed orders are sent. A line you put back is returned to the ordered quantity on the quotation. Quotations already confirmed are not changed by this.`),async()=>{
       try{
         const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
         const at=Date.now(), sig=ldSig(M);
