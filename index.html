@@ -10312,7 +10312,49 @@ function trVerdict(diff,pct){
   const z=Math.abs(pct)<0.05, c=z?'var(--muted)':(diff<0?'var(--red)':'var(--teal)');
   return `<span style="color:${c};font-weight:800">${trSign(diff)} kg &nbsp;(${pct>0?'+':''}${Math.round(pct*10)/10}%)</span> <span style="color:var(--muted);font-size:.62rem">${z?'':(diff<0?'loss':'gain')}</span>`;
 }
-function trSet(k,v){ const i=trIn(); i[k]=v; if(k==='open') i.openFrom=''; LS.set(trKey(),i); trTouch(); trRender(); }
+function trSet(k,v){ const i=trIn(); i[k]=v; if(k==='open') i.openFrom=''; if(k==='close') i.closeFrom=''; LS.set(trKey(),i); trTouch(); trRender(); }
+// ── Closing balance from the inventory count (inventory app, Firebase iat-inventory-cbbd5; same login as that app) ──
+// Count dated D, product "CHICKEN BREAST TENDERIZED BAL." (kg) = the tender balance AFTER the production of day D.
+let _trInv=null;
+async function trInvLoad(){
+  if(_trInv) return _trInv;
+  const [app,fa,fs]=await Promise.all([import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js'),import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js')]);
+  const a=app.getApps().find(x=>x.name==='invbal')||app.initializeApp(_INV_FC,'invbal');
+  _trInv={fa,fs,auth:fa.getAuth(a),db:fs.getFirestore(a)};
+  await new Promise(res=>{ const u=_trInv.fa.onAuthStateChanged(_trInv.auth,()=>{u();res();}); });
+  return _trInv;
+}
+function trInvLogin(){                              // small sign-in box (once; Firebase keeps the login on this device)
+  return new Promise((res,rej)=>{
+    const o=document.createElement('div'); o.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+    o.innerHTML='<div style="background:var(--s1);border:1px solid var(--b2);border-radius:12px;padding:14px;max-width:320px;width:100%;display:flex;flex-direction:column;gap:8px"><b>Inventory app login</b><div style="font-size:.7rem;color:var(--muted)">Same email and password as the inventory app. Asked once on this device.</div><input id="trIe" type="email" placeholder="Email" style="padding:8px;border-radius:6px;border:1px solid var(--b2);background:var(--s2);color:var(--txt)"><input id="trIp" type="password" placeholder="Password" style="padding:8px;border-radius:6px;border:1px solid var(--b2);background:var(--s2);color:var(--txt)"><div id="trIm" style="color:#e55;font-size:.7rem"></div><div style="display:flex;gap:8px"><button class="btn btn-sm" id="trIc" style="flex:1">Cancel</button><button class="btn btn-sm btn-purple" id="trIo" style="flex:1">Connect</button></div></div>';
+    document.body.appendChild(o);
+    o.querySelector('#trIc').onclick=()=>{o.remove();rej(new Error('cancelled'));};
+    o.querySelector('#trIo').onclick=async()=>{ try{ await _trInv.fa.signInWithEmailAndPassword(_trInv.auth,o.querySelector('#trIe').value.trim(),o.querySelector('#trIp').value); o.remove(); res(); }catch(e){ o.querySelector('#trIm').textContent=/network/.test(e.code||'')?'No internet.':'Wrong email or password.'; } };
+  });
+}
+async function trFromCount(){
+  const d=trDay();
+  try{
+    toast('⏳ Reading the count of '+d+'...','ok');
+    const I=await trInvLoad(); if(!I.auth.currentUser) await trInvLogin();
+    const {doc,getDoc}=I.fs, ad=await getDoc(doc(I.db,'config','admin'));
+    if(!ad.exists()) throw new Error('inventory app: no admin');
+    const m=await getDoc(doc(I.db,'users',ad.data().uid,'data','main'));
+    if(!m.exists()) throw new Error('inventory app: no data');
+    const x=m.data(), D2=x.D||{}, FP=(x.FROZEN_PRODUCTS&&x.FROZEN_PRODUCTS.length?x.FROZEN_PRODUCTS:[]);
+    const bal=FP.find(p=>/tenderi[sz]ed\s*bal/i.test(p.name||''))||{id:4,name:'CHICKEN BREAST TENDERIZED BAL.',kgFactor:1};
+    const hits=[];
+    (D2.inventories||[]).filter(r=>String(r.date||'').slice(0,10)===d).forEach(r=>{
+      const c=parseFloat(r.frozen&&r.frozen[bal.id]); if(c>0) hits.push({id:r.id,kg:c*(parseFloat(bal.kgFactor)||1),from:'count'});
+      const it=r.items&&Object.entries(r.items).find(([k])=>/tenderi[sz]ed\s*bal/i.test(k)); if(it){ const k=parseFloat(it[1]&&it[1].kg); if(k>0) hits.push({id:r.id,kg:k,from:'count'}); } });
+    (D2.frozen||[]).filter(r=>String(r.date||'').slice(0,10)===d).forEach(r=>{ const c=parseFloat(r.items&&r.items[bal.id]); if(c>0) hits.push({id:r.id,kg:c*(parseFloat(bal.kgFactor)||1),from:'frozen'}); });
+    if(!hits.length){ toast('No tender balance in the count of '+d+' - type it by hand','err'); return; }
+    hits.sort((a,b)=>String(a.id).localeCompare(String(b.id))); const h=hits[hits.length-1], kg=Math.round(h.kg*10)/10;
+    const i=trIn(); i.close=String(kg); i.closeFrom='count '+d; LS.set(trKey(),i); trTouch(); trRender();
+    toast('✓ Balance at end '+kg+' kg from the count of '+d,'ok');
+  }catch(e){ if(e&&e.message!=='cancelled') toast('⚠ '+(e.message||e),'err'); }
+}
 function trSetDate(v){ _trDate=v||null; _trEditQ=false; trRender(); trLoadDay(trDay()); }
 function trRender(){
   const box=document.getElementById('trBody'); if(!box) return;
@@ -10328,7 +10370,7 @@ function trRender(){
     +line('After defrost (10 kg per carton)',trF(c.defrost)+' kg')+line('Chemical (1.4 kg per machine)',trF(c.chem)+' kg')+line('Water (20 kg per machine)',trF(c.water)+' kg')
     +line('<b>Into the tenderizer</b>','<b>'+trF(c.defrost+c.chem+c.water)+' kg</b>')+`</div>`,'var(--amber)');
   h+=card('2 · Balances, returns, trimming (typed by you, kg)',
-    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (kg, added to the start balance)',inp('ret','0'))}${lab('Balance at end (measured)',inp('close','0'))}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`
+    `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${lab('Balance at start'+(r.i.openFrom?` <span style="color:var(--teal)">(end balance of ${trEsc(r.i.openFrom)})</span>`:''),inp('open','0'))}${lab('Returns (kg, added to the start balance)',inp('ret','0'))}${lab('Balance at end (from the count, or typed)'+(r.i.closeFrom?` <span style="color:var(--teal)">(${trEsc(r.i.closeFrom)})</span>`:''),inp('close','0')+`<button class="btn btn-sm" style="margin-top:4px" onclick="trFromCount()">📥 Get from the count</button>`)}${lab('Trimming (measured)',inp('trim','0'))}${lab('Waste (info only)',inp('waste','0'))}</div>`
     +`<div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--s2);font-size:.74rem;display:flex;justify-content:space-between;gap:8px"><span style="color:var(--muted)">Balance to start the day${r.ret>0?` = ${trF(r.open)} + returns ${trF(r.ret)}`:''}</span><b style="color:var(--teal)">${trF(r.startTot)} kg</b></div>`
     +`<div style="font-size:.6rem;color:var(--muted);margin-top:4px">Type the returns here only - do not add them to the balance at start yourself (they would count twice).</div>`,'var(--blue2)');
   const sums=r.prods.map(p=>`<tr><td style="padding:3px 0">${trEsc(p.name)}</td><td style="text-align:right">${p.ords.size}</td><td style="text-align:right">${trF(p.qty)}</td><td style="text-align:right"><b>${trF(p.kg)}</b></td></tr>`).join('');
