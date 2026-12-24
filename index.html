@@ -1433,7 +1433,7 @@ const DC=["Aswaaq – (JVC)","Aswaaq – Al Mizhar","Aswaaq – Al Quoz","Aswaaq
 const DP=["Chicken","Liver","Liver 500","Breast","Breast 500","Whole Legs","Whole Legs 500","Thigh","Thigh 500","Drum","Drum 500","Wings","Wings 500","BREAST WITH BONE","Chicken BLW Wings","Thigh BL-SL","Thigh BL-SO","Thigh SL","Whole legs BL-SL","Whole legs BL-SO","Whole legs SL","Thigh BL-SL 500","Thigh BL-SO 500","Thigh SL 500","Whole legs BL-SL 500","Whole legs BL-SO 500","Whole legs SL 500","Heart","Heart 500","Gizzard","Gizzard 500","Whole Chicken Frozen","Minced 500","Breast Frozen","Chicken BL-SO","Tail","Breast shawarma","Minced","Shish tawook","Bone","Kashra","Neck","Skin","Mix Chicken","DRUM SL 500","Frozen shawarma","Chicken BL-SL","French fries"];
 const SIZES=["800","900","1000","1100","1200","1300","1400","1500"];
 const isCHK=p=>['Chicken','Chicken BLW Wings','Whole Chicken Frozen'].includes(p);
-const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_drvmap','iat_fd','iat_ts']);
+const _SYNC_KEYS=new Set(['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_f','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_drvmap','iat_fd','iat_ts','iat_ld']);
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));if(_SYNC_KEYS.has(k)&&typeof markDirty==='function')markDirty();}catch{}}};
 
 let customers=LS.get('iat_c',DC);
@@ -9155,7 +9155,7 @@ function sendDriversWhatsAppFromPage(){
     };
     orders.forEach(r=>add(r,!!r.isTender)); tenderOrders.forEach(r=>add(r,true));
     const list=[...groups.values()].sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
-    list.forEach(g=>{ g.off=!!st.off[g.gk]; g.lines.forEach(l=>{ const e=st.e[l.key]; l.e=e||null; l.load=ldKg(e,l.qty); l.x=!!(e&&e.x); l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; }); g.changed=g.off||g.lines.some(l=>l.changed); });
+    list.forEach(g=>{ g.off=!!(st.off[g.gk]&&st.off[g.gk].on); g.lines.forEach(l=>{ const e=st.e[l.key]; l.e=e||null; l.load=ldKg(e,l.qty); l.x=!!(e&&e.x); l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; }); g.changed=g.off||g.lines.some(l=>l.changed); });
     return {date,st,list,changed:list.filter(g=>g.changed)};
   }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
@@ -9190,19 +9190,38 @@ function sendDriversWhatsAppFromPage(){
   function ldSumUpd(M){ const s=document.getElementById('ldSum'); if(s) s.textContent=M.changed.length?`${M.changed.length} orders changed`:'No changes - all as ordered'; }
   const ldSig=M=>JSON.stringify(M.changed.map(g=>[g.gk,g.off,g.lines.filter(l=>l.changed).map(l=>[l.key,l.load,l.x])]));
   const ldLine=ki=>{ const k=ldKeys[ki], c=ldCur(), M=ldModel(c.date,'all'); for(const g of M.list){ const l=g.lines.find(x=>x.key===k); if(l) return {M,g,l,c}; } return null; };
+  // another device's copy (Live): merged per line and per whole order, the newer edit wins, so the supervisor typing and
+  // the reviewer ticking at the same time never overwrite each other. Never touches the orders themselves.
+  window.ldInLive=function(val){
+    const S=ldState(); let ch=false, mine=false;
+    Object.entries(val||{}).forEach(([d,v])=>{
+      if(!v||typeof v!=='object') return;
+      const m=S[d]||(S[d]={at:0,e:{},off:{}}); m.e=m.e||{}; m.off=m.off||{};
+      Object.entries(v.e||{}).forEach(([k,x])=>{ if(!m.e[k]||(Number(x.t)||0)>(Number(m.e[k].t)||0)){ m.e[k]=x; ch=true; } });
+      Object.entries(v.off||{}).forEach(([k,x])=>{ if(x&&typeof x==='object'&&(!m.off[k]||(Number(x.t)||0)>(Number(m.off[k].t)||0))){ m.off[k]=x; ch=true; } });
+      if((Number((v.sent||{}).at)||0)>(Number((m.sent||{}).at)||0)){ m.sent=v.sent; ch=true; }
+      m.at=Math.max(Number(m.at)||0,Number(v.at)||0);
+      const o=val[d]; if(Object.keys(m.e).some(k=>!(o.e||{})[k]||(Number(m.e[k].t)||0)>(Number(o.e[k].t)||0))||Object.keys(m.off).some(k=>!(o.off||{})[k]||(Number(m.off[k].t)||0)>(Number(o.off[k].t)||0))) mine=true;
+    });
+    Object.keys(S).forEach(d=>{ if(!val||!val[d]) mine=true; });
+    if(ch){ try{ localStorage.setItem('iat_ld',JSON.stringify(S)); }catch(e){} const pg=document.getElementById('pg-loaded'), a=document.activeElement;
+      if(pg&&pg.classList.contains('on')&&!(a&&pg.contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName))) ldRender(); }
+    if(mine) setTimeout(()=>LS.set('iat_ld',ldState()),1500);       // this device has newer edits: send the merged copy back
+    return ch;
+  };
   window.ldIn=(ki,f,v)=>{
     const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'});
-    e[f]=v; st.at=Date.now(); ldSave();
+    e[f]=v; e.t=st.at=Date.now(); ldSave();
     const r=ldLine(ki); if(!r) return;
     const el=document.getElementById('ldR'+ki), row=document.getElementById('ldL'+ki);
     if(el) el.textContent=ldResTxt(r.l,r.g.off); if(row) row.className='ld-line'+(r.l.x?' x':r.l.changed?' chg':''); ldSumUpd(r.M);
   };
   window.ldMode=(ki,m)=>{
     const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={}), r=ldLine(ki);
-    e.m=m; if(!e.sz) e.sz=(r&&r.l.size)||'1100'; if(!e.per) e.per=10; delete e.x; st.at=Date.now(); ldSave(); ldRender();
+    e.m=m; if(!e.sz) e.sz=(r&&r.l.size)||'1100'; if(!e.per) e.per=10; delete e.x; e.t=st.at=Date.now(); ldSave(); ldRender();
   };
-  window.ldX=ki=>{ const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'}); e.x=!e.x; st.at=Date.now(); ldSave(); ldRender(); };
-  window.ldOff=gi=>{ const c=ldCur(), gk=ldGks[gi], st=ldEntry(c.date,true); if(st.off[gk]) delete st.off[gk]; else st.off[gk]=1; st.at=Date.now(); ldSave(); ldRender(); };
+  window.ldX=ki=>{ const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'}); e.x=!e.x; e.t=st.at=Date.now(); ldSave(); ldRender(); };
+  window.ldOff=gi=>{ const c=ldCur(), gk=ldGks[gi], st=ldEntry(c.date,true); st.off[gk]={on:!(st.off[gk]&&st.off[gk].on),t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
   window.ldSend=()=>{
     const c=ldCur(), M=ldModel(c.date,'all');
     if(window.IAT_ARCHIVE) return;
@@ -10867,7 +10886,7 @@ document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} })
 const LIVE=(()=>{
   const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
   const V='10.12.0', COL='iat';
-  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap','iat_ts','iat_fd'];
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap','iat_ts','iat_fd','iat_ld'];
   const KSET=new Set(KEYS);
   const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
   let fb=null, db=null, auth=null, unsub=null, user=null;
@@ -10916,6 +10935,7 @@ const LIVE=(()=>{
   function apply(k,val){ applying=true; try{ apply0(k,val); } finally { applying=false; } }
   function apply0(k,val){
     if(k==='iat_drvmap'){ try{ drvMapIn(val); }catch(e){ console.warn('drvmap in',e); } return; }   // merged entry by entry, never replaced
+    if(k==='iat_ld'){ try{ if(window.ldInLive) window.ldInLive(val); }catch(e){ console.warn('loaded in',e); } return; }   // per line / order: the newer edit wins
     if(k==='iat_ts'){ try{ if(window.tsIn) window.tsIn(val); }catch(e){ console.warn('truck sales in',e); } return; }   // per driver/day: the newer one wins
     if(k==='iat_fd'){ try{ window.fdIn(val); }catch(e){ console.warn('fresh in',e); } return; }   // Fresh same-day list: merged by message id, a sheet already printed here is never forgotten
     try{localStorage.setItem(k,JSON.stringify(val));}catch{}
@@ -11001,7 +11021,7 @@ const LIVE=(()=>{
         // changes made here before the newest data arrived were made on old data: the server wins
         const lost=[...pending.keys()].filter(k=>snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
         lost.forEach(k=>pending.delete(k));
-        if(lost.some(k=>k!=='iat_drvmap'&&k!=='iat_ts')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
+        if(lost.some(k=>k!=='iat_drvmap'&&k!=='iat_ts'&&k!=='iat_ld')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
         snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)) return; see(k,d.data().ts); const raw=d.data().v; if(raw===localStorage.getItem(k)) return;
           let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
         if(changed) refresh();
