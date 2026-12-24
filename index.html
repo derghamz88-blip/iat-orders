@@ -9639,6 +9639,18 @@ function sendDriversWhatsAppFromPage(){
     toast('❌ '+(R.all[0]&&R.all[0].customer||'')+': cancelled on WhatsApp - shown struck through, out of printing and drivers','warn');
     return true;
   }
+  // A cancelled tender order keeps its number; an order of the same customer that came AFTER it (same number because the cancel
+  // had not arrived yet when it was imported: Habib 300 then 450, 12-24) gets a new number. Earlier orders never change.
+  function fxRenumber(bin){
+    let cnt=0;
+    Object.values(bin||{}).forEach(e=>((e&&e.tender)||[]).forEach(x=>{
+      const c=x&&x.r; if(!c||!c.num||!c.customer||!c.poTs) return;
+      const later=tenderOrders.filter(r=>r.customer===c.customer&&r.num===c.num&&(r.day||'')===(c.day||'')&&r.poTs&&Number(r.poTs)>Number(c.poTs));
+      if(!later.length) return;
+      const nn=nextTenderNum()+1; later.forEach(r=>{ r.num=nn; }); cnt++;
+    }));
+    return cnt;
+  }
   function fxUncancel(f,R,bin){
     const k=String(f.msg), b=bin[k]; if(!b) return false;
     if(R.all.length){ delete bin[k]; return false; }                     // already back
@@ -9738,6 +9750,7 @@ function sendDriversWhatsAppFromPage(){
       if(f.kind==='product'&&r.product!==f.value){ r.product=f.value; ch=true; n++; }
       if(f.kind==='note'){ const ns=String(r.note||'').split(' · ').filter(Boolean); if(!ns.includes(f.value)){ ns.push(f.value); r.note=ns.join(' · '); ch=true; n++; } }
     });
+    const rn=fxRenumber(bin); if(rn){ ch=true; n+=rn; toast('🔢 Tender: a newer order of a customer whose earlier order was cancelled got a new number','ok'); }
     LS.set('iat_fix_done',[...done].slice(-500));
     if(binCh){ const cut=Date.now()-3*86400000; Object.keys(bin).forEach(k=>{ if((bin[k].at||0)<cut) delete bin[k]; }); LS.set('iat_cancel_bin',bin); }
     return ch?n:0;
