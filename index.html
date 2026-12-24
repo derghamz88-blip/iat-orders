@@ -9729,6 +9729,10 @@ function sendDriversWhatsAppFromPage(){
         const r=fxAdd(f,R,bin); if(r!=='wait') done.add(f.id); if(r==='yes'){ ch=true; n++; } return; }
       if(!R.all.length&&!R.m.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
       done.add(f.id);
+      if(f.kind==='renumber'){                                           // 12-24: a tender order that was merged into his earlier sheet becomes its own sheet (new number at the end)
+        if(R.t.length&&R.t.some(r=>R.t[0].num===r.num)){ const nn=nextTenderNum()+1; R.t.forEach(r=>{ r.num=nn; }); fxNote(R.t[0],'order 2'); ch=true; n++; toast('🔢 '+R.t[0].customer+': own sheet #'+nn,'ok'); }
+        return;
+      }
       if(f.kind==='cancel'){ if(fxCancel(f,R,bin)){ ch=true; n++; binCh=true; } return; }
       if(f.kind==='lines'){ if(fxLines(f,R)){ ch=true; n++; } return; }
       if(f.kind==='driver'){                                             // ⏰ late order: the driver from the WhatsApp alert / reply
