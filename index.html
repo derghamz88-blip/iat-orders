@@ -8843,6 +8843,15 @@ function sendDriversWhatsAppFromPage(){
       <div style="font-size:.78rem;margin-top:4px">${x.items.map(i=>e(i.qty)+' kg '+e(i.product)+(i.size?' '+e(i.size)+'g':'')+(i.note?' ('+e(i.note)+')':'')).join('<br>')}</div>
       <div style="margin-top:6px;display:flex;gap:6px"><button class="btn btn-sm" onclick="fdReprint('${e(x.waId).replace(/'/g,"\\'")}')">🖨 Print again</button><button class="btn btn-red btn-sm" onclick="fdCancel('${e(x.waId).replace(/'/g,"\\'")}')">${x.cancelled?'↩ Restore':'✕ Cancel'}</button></div></div>`).join('');
   }
+  // Live: Fresh orders of the main device show on every phone. Merge by waId; the copy that was printed / cancel-printed later wins, a tie takes the incoming one.
+  window.fdIn=function(val){
+    const inc=Array.isArray(val)?val:[]; const by=new Map(freshDay.map(x=>[x.waId,x]));
+    inc.forEach(n=>{ if(!n||!n.waId) return; const o=by.get(n.waId);
+      if(!o||Math.max(n.printedAt||0,n.cancelPrinted||0)>=Math.max(o.printedAt||0,o.cancelPrinted||0)) by.set(n.waId,n); });
+    freshDay=[...by.values()].filter(x=>(x.at||0)>Date.now()-3*86400000);
+    try{ localStorage.setItem('iat_fd',JSON.stringify(freshDay)); }catch(e){}
+    fdBadge(); if(document.getElementById('pg-fresh')?.classList.contains('on')) fdRender();
+  };
   window.fdRender=fdRender;
   window.fdReprint=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ fdPrintNow(x,!!x.edited); fdRender(); } };
   window.fdCancel=id=>{ const x=freshDay.find(r=>r.waId===id); if(x){ x.cancelled=!x.cancelled; x.waCancel=false; if(!x.cancelled){ x.printedAt=0; x.cancelPrinted=0; } else x.cancelPrinted=0; fdSave(); fdRender(); } };
@@ -10688,7 +10697,7 @@ document.addEventListener('DOMContentLoaded',()=>{ try{trRender();}catch(e){} })
 const LIVE=(()=>{
   const FC={apiKey:"AIzaSyCHBTdBY46ss-AismCgkKNXPMflexJiNoE",authDomain:"iat-wa-orders.firebaseapp.com",projectId:"iat-wa-orders"};
   const V='10.12.0', COL='iat';
-  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap','iat_ts'];
+  const KEYS=['iat_orders','iat_to','iat_c','iat_p','iat_d','iat_tp','iat_freq','iat_pg','iat_cg','iat_inv','iat_dispatch','iat_waorder','iat_pfrom','iat_pto','iat_tpr_from','iat_tpr_to','iat_date','iat_drvmap','iat_ts','iat_fd'];
   const KSET=new Set(KEYS);
   const dev=(()=>{let d=localStorage.getItem('iat_dev');if(!d){d=Math.random().toString(36).slice(2,10);localStorage.setItem('iat_dev',d);}return d;})();
   let fb=null, db=null, auth=null, unsub=null, user=null;
@@ -10738,6 +10747,7 @@ const LIVE=(()=>{
   function apply0(k,val){
     if(k==='iat_drvmap'){ try{ drvMapIn(val); }catch(e){ console.warn('drvmap in',e); } return; }   // merged entry by entry, never replaced
     if(k==='iat_ts'){ try{ if(window.tsIn) window.tsIn(val); }catch(e){ console.warn('truck sales in',e); } return; }   // per driver/day: the newer one wins
+    if(k==='iat_fd'){ try{ window.fdIn(val); }catch(e){ console.warn('fresh in',e); } return; }   // Fresh same-day list: merged by message id, a sheet already printed here is never forgotten
     try{localStorage.setItem(k,JSON.stringify(val));}catch{}
     switch(k){
       case 'iat_orders': orders=val||[]; break;
@@ -10778,6 +10788,7 @@ const LIVE=(()=>{
       else if(p==='report') call('renderReportPage');
       else if(p==='dispatch') call('renderDispatch');
       else if(p==='truck') call('tsRender');
+      else if(p==='fresh') call('fdRender');
       else if(p==='wa-send') call('initWASend');
       else if(p==='settings'){ call('renderSettC'); call('renderSettP'); call('renderSettD'); call('renderSettTP'); call('renderCustGroupList'); }
     },400);
