@@ -3920,7 +3920,7 @@ async function tenderSaveToExcel(fromOverride, toOverride){
     const startRow=5;
     const seenCust=new Set();
     const values=sorted.map(o=>{
-      const custKey=o.customer||'';
+      const custKey=(o.num||'')+'_'+(o.customer||'');     // first row of each sheet (customer + number), so a second order of a customer starts its own sheet
       const isFirst=!seenCust.has(custKey);
       if(isFirst)seenCust.add(custKey);
       // حساب AR - عدد الكراتين
@@ -5557,9 +5557,10 @@ function mergeTenderToOrders(){
   let num=orders.reduce((m,o)=>Math.max(m,o.num||0),0);
   const custNums=new Map();
   tenderOrders.forEach(o=>{
-    if(!custNums.has(o.customer)){num++;custNums.set(o.customer,num);}
+    const ck=o.customer+'__'+(o.num||0);
+    if(!custNums.has(ck)){num++;custNums.set(ck,num);}
     const custName=(o.customer||'')+' tender';
-    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`+(String(o.note||'').includes(TENDER_IN_TRAYS)?' · '+TENDER_IN_TRAYS:''),num:custNums.get(o.customer),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||'',...(o.late?{late:o.late,lateDrv:o.lateDrv||'',lateWhy:o.lateWhy||''}:{})});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
+    orders.push({customer:custName,product:o.product,qty:o.qty,size:'',note:`Tender # ${o.num||'?'}`+(String(o.note||'').includes(TENDER_IN_TRAYS)?' · '+TENDER_IN_TRAYS:''),num:custNums.get(ck),tNum:o.num,driver:'',isTender:true,tQty:parseInt(o.qty)||0,twa:o.waId||'',tpo:o.poRef||'',day:o.day||'',...(o.late?{late:o.late,lateDrv:o.lateDrv||'',lateWhy:o.lateWhy||''}:{})});   // twa/tpo: the WhatsApp message + LPO, kept for the quotations feed (not waId: that would change the PO numbering)
   });
   saveOrders();
   toast(`✓ ${tenderOrders.length} rows added to Orders`,'ok');
@@ -6249,11 +6250,12 @@ function renderTOrdersPage(){
   // تجميع حسب customer مع حفظ idx
   const custMap=new Map();
   tenderOrders.forEach((o,i)=>{
-    if(!custMap.has(o.customer))custMap.set(o.customer,[]);
-    custMap.get(o.customer).push({...o,idx:i});
+    const gk=o.customer+'__'+(o.num||0);        // one card per customer AND number: a later order of the same customer is its own sheet
+    if(!custMap.has(gk))custMap.set(gk,[]);
+    custMap.get(gk).push({...o,idx:i});
   });
 
-  const live=[...custMap.entries()].map(([c,items])=>({num:items[0].num||0,html:`
+  const live=[...custMap.entries()].map(([gk,items])=>{const c=items[0].customer;return {num:items[0].num||0,html:`
     <div class="cc" style="border-color:rgba(251,191,36,.25)">
       <div class="cc-h" style="background:linear-gradient(90deg,rgba(251,191,36,.15),transparent);border-bottom-color:rgba(251,191,36,.2)">
         <span class="cc-name" style="display:flex;align-items:center;gap:4px;color:#fcd34d">
@@ -6280,7 +6282,7 @@ function renderTOrdersPage(){
           ${/kg/i.test(o.product||'')&&/\btrays?\b/i.test(o.note||'')?`<span title="KG packed in trays" style="flex-shrink:0;padding:3px 6px;background:rgba(251,146,60,.18);border:1.5px solid rgba(251,146,60,.6);border-radius:5px;color:#fb923c;font-weight:800;font-size:.66rem">🟧 IN TRAYS</span>`:''}
           <input type="text" placeholder="Note" value="${o.note||''}" onchange="setTONote(${o.idx},this.value)" style="width:70px;padding:3px 5px;border:1px solid var(--b2);border-radius:4px;font-size:.65rem;background:var(--s1);color:var(--muted);outline:none"/>
         </div>`).join('')}
-    </div>`}));
+    </div>`};});
   el.innerHTML=live.concat(xCards).sort((a,b)=>a.num-b.num).map(x=>x.html).join('');
 }
 
@@ -6386,14 +6388,15 @@ function renderTenderViewList(){
   // تجميع حسب الزبون مع الرقم
   const byCustomer=new Map();
   tenderOrders.forEach(o=>{
-    if(!byCustomer.has(o.customer))byCustomer.set(o.customer,{num:o.num,items:[]});
-    byCustomer.get(o.customer).items.push(o);
+    const gk=o.customer+'__'+(o.num||0);
+    if(!byCustomer.has(gk))byCustomer.set(gk,{num:o.num,customer:o.customer,items:[]});
+    byCustomer.get(gk).items.push(o);
   });
 
   // ترتيب حسب الرقم
   const sorted=[...byCustomer.entries()].sort((a,b)=>(a[1].num||0)-(b[1].num||0));
 
-  el.innerHTML=sorted.map(([cust,data])=>`
+  el.innerHTML=sorted.map(([gk,data])=>{const cust=data.customer;return `
     <div class="cc" style="margin-bottom:6px;border-color:rgba(251,191,36,.2)">
       <div class="cc-h" style="background:linear-gradient(90deg,rgba(251,191,36,.12),transparent);border-bottom-color:rgba(251,191,36,.2);padding:7px 10px">
         <div style="display:flex;align-items:center;gap:6px">
@@ -6407,7 +6410,7 @@ function renderTenderViewList(){
           <span style="font-family:var(--mono);font-weight:700;color:var(--amber)">${o.qty}</span>
           <span style="font-size:.65rem;color:var(--muted)">trays</span>
         </div>`).join('')}
-    </div>`).join('');
+    </div>`;}).join('');
 }
 
 function switchAITab(tab){
