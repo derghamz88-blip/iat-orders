@@ -9314,11 +9314,12 @@ function sendDriversWhatsAppFromPage(){
     if(!out.length) throw new Error('no tender items parsed');
     if(noName) out[0].note=['⚠ no customer name in the message - check',out[0].note].filter(Boolean).join(' · ');
     if(!force&&ageMin(o)>LATE_MIN&&dupTender(cust,out)) throw dupErr();
-    let maxNum=nextTenderNum();
-    const nums=new Map(); tenderOrders.forEach(x=>{if(x.num&&x.customer)nums.set(x.customer,x.num);});
-    if(!nums.has(cust)){maxNum++;nums.set(cust,maxNum);}
+    // a later order of the same customer is its own sheet at the end of the list (never merged into his earlier sheet: that one may be printed already)
+    const nTh=new Set(tenderOrders.filter(x=>x.customer===cust&&x.num).map(x=>x.num)).size+1;
+    const newNum=nextTenderNum()+1;
+    if(nTh>=2) out[0].note=['order '+nTh,out[0].note].filter(Boolean).join(' · ');
     const po=poAssign(cust,'TENDER',o), day=isDate(o.delivery_date)?o.delivery_date:hdrDate();
-    out.forEach(it=>tenderOrders.push(Object.assign({customer:cust,product:it.product,qty:it.qty,num:nums.get(cust),waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef},it.note?{note:it.note}:{})));
+    out.forEach(it=>tenderOrders.push(Object.assign({customer:cust,product:it.product,qty:it.qty,num:newNum,waId:o.id||'',day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef},it.note?{note:it.note}:{})));
     lateCheck(o,day,tenderOrders.filter(x=>x.waId===(o.id||'')&&o.id),cust+' tender');
     LS.set('iat_to',tenderOrders);
     if(typeof renderTOrdersPage==='function') renderTOrdersPage();
@@ -9701,7 +9702,7 @@ function sendDriversWhatsAppFromPage(){
     const po=poAssign(cust,tender?'TENDER':'FRESH',src), day=isDate(v.date)?v.date:hd, fixN='✏ corrected on WhatsApp';
     const note=(l,i)=>[l.note||'',i?'':fixN].filter(Boolean).join(' · ');
     if(tender){
-      const had=tenderOrders.find(x=>x.num&&x.customer===cust), num=had?had.num:nextTenderNum()+1;
+      const num=nextTenderNum()+1;
       nl.forEach((l,i)=>tenderOrders.push({customer:cust,product:l.product,qty:Number(l.qty),num,waId:o.id,day,poKey:po.poKey,poTs:po.poTs,poRef:po.poRef,note:note(l,i)}));
       tenderOrders.forEach(r=>{ if(r.waId===o.id&&!r.note) delete r.note; });
       lateCheck(src,day,tenderOrders.filter(x=>x.waId===o.id),cust+' tender');
