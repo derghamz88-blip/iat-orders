@@ -9188,7 +9188,16 @@ function sendDriversWhatsAppFromPage(){
     body.innerHTML=h; ldSumUpd(M);
   };
   const ldResTxt=(l,off)=>off||l.x?'not loaded':l.changed?`loaded ${tsF(l.load)} ${l.unit}${l.e&&l.e.m&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':''}`:'as ordered';
-  function ldSumUpd(M){ const s=document.getElementById('ldSum'); if(s) s.textContent=M.changed.length?`${M.changed.length} orders changed`:'No changes - all as ordered'; }
+  // for production: cartons / pieces loaded per piece size, from the lines typed as cartons or pieces (kg lines have no carton count)
+  function ldCartons(M){
+    const ct={}, pc={};
+    M.list.forEach(g=>{ if(g.off) return; g.lines.forEach(l=>{ const e=l.e; if(!e||e.x||!(Number(e.n)>0)) return; const sz=String(e.sz||l.size);
+      if(e.m==='ctn') ct[sz]=(ct[sz]||0)+Number(e.n); else if(e.m==='pcs') pc[sz]=(pc[sz]||0)+Number(e.n); }); });
+    const a=Object.keys(ct).sort().map(k=>`${tsF(ct[k])} ctn ${k} g`).concat(Object.keys(pc).sort().map(k=>`${tsF(pc[k])} pcs ${k} g`));
+    return a.join(' · ');
+  }
+  function ldSumUpd(M){ const s=document.getElementById('ldSum'); if(!s) return; const c=ldCartons(M);
+    s.innerHTML=(M.changed.length?`${M.changed.length} orders changed`:'No changes - all as ordered')+(c?`<div style="color:var(--teal);margin-top:2px">📦 ${tsE(c)}</div>`:''); }
   const ldSig=M=>JSON.stringify(M.changed.map(g=>[g.gk,g.off,g.lines.filter(l=>l.changed).map(l=>[l.key,l.load,l.x])]));
   const ldLine=ki=>{ const k=ldKeys[ki], c=ldCur(), M=ldModel(c.date,'all'); for(const g of M.list){ const l=g.lines.find(x=>x.key===k); if(l) return {M,g,l,c}; } return null; };
   // another device's copy (Live): merged per line and per whole order, the newer edit wins, so the supervisor typing and
