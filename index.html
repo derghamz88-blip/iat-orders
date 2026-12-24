@@ -9167,6 +9167,7 @@ function sendDriversWhatsAppFromPage(){
     const sent=(M.st.sent||{});
     let h=sent.at?`<div style="font-size:.72rem;color:var(--teal);padding:4px 2px">✅ last sent ${new Date(sent.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${sent.sig!==ldSig(M)?' · <b style="color:var(--amber)">changed since</b>':''}</div>`:'';
     if(!M.list.length) h+='<div class="empty"><div class="ei">📦</div><p>No orders for this day.</p></div>';
+    if(M.list.length) h+='<div class="ld-line" style="border:0;font-size:.65rem;font-family:var(--mono);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;padding:2px 8px 0"><div>Ordered</div><div>Loaded (same as ordered until you change it)</div></div>';
     M.list.forEach(g=>{
       const gi=ldGks.push(g.gk)-1;
       h+=`<div class="ld-card${g.off?' off':''}"><div class="ld-cust"><span>${tsE(g.num)} ${tsE(g.customer)}</span><button class="btn btn-sm${g.off?' btn-teal':''}" onclick="ldOff(${gi})">${g.off?'↩ back':'✕ order not loaded'}</button></div>`;
@@ -9175,7 +9176,7 @@ function sendDriversWhatsAppFromPage(){
         const szOpts=SIZES.map(s=>`<option value="${s}"${String(e.sz||l.size)===s?' selected':''}>${s} g</option>`).join('');
         let ctl;
         if(g.off) ctl='';
-        else if(m==='kg'||!chick) ctl=`<input type="number" step="0.5" min="0" inputmode="decimal" value="${e.q!=null&&e.q!==''?tsE(e.q):''}" placeholder="${tsF(l.qty)}" oninput="ldIn(${ki},'q',this.value)"> ${tsE(l.unit)}`;
+        else if(m==='kg'||!chick) ctl=`<input type="number" step="0.5" min="0" inputmode="decimal" value="${e.q!=null&&e.q!==''?tsE(e.q):tsF(l.qty)}" oninput="ldIn(${ki},'q',this.value)"> ${tsE(l.unit)}`;
         else if(m==='ctn') ctl=`<select onchange="ldIn(${ki},'sz',this.value)">${szOpts}</select><input type="number" min="1" inputmode="numeric" value="${tsE(e.per||10)}" oninput="ldIn(${ki},'per',this.value)" title="pieces per carton"> pcs/ctn <input type="number" min="0" inputmode="decimal" value="${e.n!=null?tsE(e.n):''}" placeholder="ctns" oninput="ldIn(${ki},'n',this.value)"> ctn`;
         else ctl=`<select onchange="ldIn(${ki},'sz',this.value)">${szOpts}</select><input type="number" min="0" inputmode="numeric" value="${e.n!=null?tsE(e.n):''}" placeholder="pcs" oninput="ldIn(${ki},'n',this.value)"> pcs`;
         const tabs=chick&&!g.off?['kg','ctn','pcs'].map(x=>`<button class="btn btn-sm${m===x?' btn-teal':''}" onclick="ldMode(${ki},'${x}')">${x}</button>`).join(''):'';
