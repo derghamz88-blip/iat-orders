@@ -9735,7 +9735,7 @@ function sendDriversWhatsAppFromPage(){
       if(!R.all.length&&!R.m.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
       done.add(f.id);
       if(f.kind==='renumber'){                                           // 12-24: a tender order that was merged into his earlier sheet becomes its own sheet (new number at the end)
-        if(R.t.length&&R.t.some(r=>R.t[0].num===r.num)){ const nn=nextTenderNum()+1; R.t.forEach(r=>{ r.num=nn; }); fxNote(R.t[0],'order 2'); ch=true; n++; toast('🔢 '+R.t[0].customer+': own sheet #'+nn,'ok'); }
+        if(R.t.length&&tenderOrders.some(r=>r.customer===R.t[0].customer&&(r.day||'')===(R.t[0].day||'')&&r.waId!==R.t[0].waId&&r.num===R.t[0].num)){ /* only while it still shares a number with another order of his: a number already on paper never changes again */ const nn=nextTenderNum()+1; R.t.forEach(r=>{ r.num=nn; }); fxNote(R.t[0],'order 2'); ch=true; n++; toast('🔢 '+R.t[0].customer+': own sheet #'+nn,'ok'); }
         return;
       }
       if(f.kind==='cancel'){ if(fxCancel(f,R,bin)){ ch=true; n++; binCh=true; } return; }
@@ -10055,7 +10055,7 @@ function sendDriversWhatsAppFromPage(){
       if(p.doT){ t.pt=Math.max(t.pt,p.tTo); t.pids=(t.pids||[]).concat(p.pt.map(o=>o.waId).filter(Boolean)); }
       t.deadline=0; t.tries=0; t.next=0; t.paused=false;
       t.last=new Date().toTimeString().slice(0,5)+' - '+apRange(p);
-      apPut(t); setTimeout(stBeat,100);
+      apPut(t); setTimeout(stBeat,100); try{ shareMarks(); }catch(e){}   // the printed ids are shared too (a restarted runner got an old list and printed Tender 17 again)
       toast('🖨 Auto-print sent: '+apRange(p),'ok');
     }catch(e){
       const t=apGet()||s;
@@ -10192,6 +10192,7 @@ function sendDriversWhatsAppFromPage(){
       stRemote=r; if(r) stSeen=true;
       const mine=!!(r&&r.device===DEV&&r.station!==false);
       if(!mine){ amLeader=false; apFollowStation(); }
+      else if(r&&Array.isArray(r.pids)&&r.pids.length){ const a=apGet(); if(a&&r.pids.some(x=>!a.pids.includes(x))){ a.pids=[...new Set([...a.pids,...r.pids])]; apPut(a); } }   // printed ids only (numbers restart every day): never forget what the runner printed before a restart
       const fresh=leaderFresh();
       // main device takes over from a non-main one; between two main devices the computer wins over a phone
       const want=eligible()&&(mine||!fresh||(isStation&&(!r.pref||(!MOBILE&&r.mobile))));

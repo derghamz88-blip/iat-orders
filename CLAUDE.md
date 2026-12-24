@@ -49,6 +49,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-24: Runner restart safety: fix kind `renumber` only acts while the order still shares a number with another order of his (it moved Askim T8 to T19 on a restart); auto-print shares its printed ids (`ack.pr`) after each print and the runner keeps the ids stored in `iat_station.json` (T17 was missing from the list after a restart).
 - 2026-12-24: Tender: T.Orders cards, the tender list, the Excel tender sheet (AK) and "merge tender into Next Day" now group by customer + number, so a second order of a customer (own number from PR 74, note `order N`) is its own card and own sheet, not part of his first one (Khalid's 125 trays joined his old order).
 - 2026-12-24: 📦 Loaded: a send with no changes is allowed after an earlier send (writes an empty file = undo, quotations go back to the ordered quantities).
 - 2026-12-24: Fix kind `renumber` (tender, runner only): the rows of that WhatsApp message get their own new number at the end (note `order 2`); used once for Askim 10 kg that was merged into his earlier #3.
