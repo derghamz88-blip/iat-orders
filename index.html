@@ -9645,8 +9645,9 @@ function sendDriversWhatsAppFromPage(){
   function fxRenumber(bin){
     let cnt=0;
     Object.values(bin||{}).forEach(e=>((e&&e.tender)||[]).forEach(x=>{
-      const c=x&&x.r; if(!c||!c.num||!c.customer||!c.poTs) return;
-      const later=tenderOrders.filter(r=>r.customer===c.customer&&r.num===c.num&&(r.day||'')===(c.day||'')&&r.poTs&&Number(r.poTs)>Number(c.poTs));
+      const c=x&&x.r; if(!c||!c.num||!c.customer) return;
+      const at=Number(x.i)>=0?Number(x.i):-1;   // place in the list when it was cancelled: rows that sit at or after it came later
+      const later=tenderOrders.filter((r,ri)=>r.customer===c.customer&&r.num===c.num&&(r.day||'')===(c.day||'')&&((r.poTs&&Number(r.poTs)>Number(c.poTs))||(at>=0&&ri>=at)));
       if(!later.length) return;
       const nn=nextTenderNum()+1; later.forEach(r=>{ r.num=nn; }); cnt++;
     }));
