@@ -8458,11 +8458,14 @@ function sendDriversWhatsAppFromPage(){
   // ══ ⭐ ONE DEVICE RUNS THE ORDERS (all devices stay live, none prints twice) ══
   // At any moment exactly ONE open device - the "runner" - imports the WhatsApp orders and auto-prints them.
   // The runner writes iat_station.json (OneDrive root) every 20 s. Every write is a compare-and-swap on the file's
-  // eTag (If-Match), so two devices can never both win. Runner closed / asleep / offline for 150 s (a hidden window beats only once a minute: 75 s made two devices swap the job) -> the first device
-  // that is open with 📥 WA auto ON takes over and goes on from the runner's "printed up to" (and its print countdown).
-  // The MAIN device (company laptop: Settings → ☁ Cloud, or ?station=1) takes over whenever it is open.
+  // eTag (If-Match), so two devices can never both win. Runner closed / asleep / offline for 150 s (a hidden window beats only once a minute: 75 s made two devices swap the job) -> nobody imports or prints until it is back.
+  // Owner 12-25: ONLY the MAIN device picked in Settings → ☁ Cloud runs the orders (its id = `main` in iat_station.json). It takes
+  // the job back whenever it is open. A phone or any other open page never takes it by itself, however slow the main device is.
+  // Exception = the standby laptop: a computer that was itself opened with ?station=1, after ST_STANDBY without the main one.
+  // Edits made on any device (orders, Loaded, Truck Sales) still reach the main one through Live.
   // Phones give the job back as soon as they go to the background, so a phone in a pocket never holds it.
-  const ST_FILE='iat_station.json', ST_ALIVE=150000, ST_BEAT=20000;
+  const ST_FILE='iat_station.json', ST_ALIVE=150000, ST_BEAT=20000, ST_STANDBY=600000;
+  let stMainId=LS.get('iat_main_id',''), stForce=false;
   const MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   // ?station=1 is the laptop's link. On a phone it is ignored (a phone becomes main only from the Settings button)
   try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1'&&!MOBILE) LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false);
@@ -8517,11 +8520,11 @@ function sendDriversWhatsAppFromPage(){
   document.body.appendChild(box);
 
   cMain.onclick=()=>{
-    if(on&&isStation){ if(!confirm('This is the MAIN device (laptop).\nStop running the orders here?\n\nIt stops being the main device; another open device takes over.')) return; isStation=false; LS.set('iat_station',false); }
+    if(on&&isStation){ if(!confirm('This is the MAIN device (laptop).\nStop running the orders here?\n\nIt stops being the main device: nobody imports or prints until you pick another one.')) return; isStation=false; LS.set('iat_station',false); }
     on=!on;LS.set('iat_inc_on',on);if(!on){hold=false;stRelease();}
     paint('ok'); if(on) setTimeout(stBeat,100); stCard();
   };
-  cSt.onclick=()=>{ if(!leaderFresh()) toast('Open IAT Orders on the laptop (or any phone) with 📥 WA auto ON and ☁ signed in','err'); };
+  cSt.onclick=()=>{ if(!leaderFresh()) toast('Open IAT Orders on the main laptop, with ⚡ Live and ☁ signed in','err'); };
   cHold.onclick=()=>{hold=!hold;paint('ok');if(!hold)poll();};
   cWait.onclick=()=>{ if(confirm('Import '+waiting.n+' waiting order(s) NOW?\n(reason: '+waiting.why+(waiting.dates.length?' / for '+waiting.dates.join(', '):'')+')\nOrders for another date go onto the header date '+hdrDate()+'.')){poll(true);} };
   cRules.onclick=()=>openRules();
@@ -8564,7 +8567,7 @@ function sendDriversWhatsAppFromPage(){
     cAlert.style.display=alerts.length?'block':'none';
     cAlert.textContent='✏ '+alerts.length+' edited in WhatsApp';cAlert.style.color='#f87171';
     // ⭐ who runs the orders
-    const stOff=!runsHere()&&!leaderFresh()&&stSeen&&!on;
+    const stOff=!runsHere()&&!leaderFresh()&&stSeen&&!(on&&isStation);
     cSt.style.color='#8fa0c0';
     if(!tabOwner){
       cMain.textContent='⭐ Another window of this device runs the orders - this window only views'; cMain.style.color='#7da4ff';
@@ -8573,16 +8576,16 @@ function sendDriversWhatsAppFromPage(){
       cMain.textContent='⭐ THIS DEVICE RUNS THE ORDERS · '+cMain.textContent;
       cSt.style.display=stErr?'block':'none'; cSt.textContent='⚠ '+stErr; cSt.style.color='#f87171';
     }else if(otherRuns()){
-      cMain.textContent=(on?'📥 WA auto: ON (standby)':'📥 WA auto: OFF')+' · '+leaderName()+' runs the orders';
+      cMain.textContent='👁 View + edit'+' · '+leaderName()+' runs the orders';
       cMain.style.color='#7da4ff'; cHold.style.display='none'; cWait.style.display='none';
       cSt.style.display='block'; cSt.textContent='⭐ '+leaderName()+' seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago'+(stRemote.last?' · last print '+stRemote.last:'')+(stRemote.live===false?' · ⚠ Live is OFF there':'');
-    }else if(on){
+    }else if(on&&isStation){
       cHold.style.display='none'; cWait.style.display='none';
       const noLive=!stErr&&(function(){ try{ return !(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return true; } })();
       cSt.style.display='block'; cSt.textContent=stErr?'⚠ '+stErr:(noLive?'⚠ turn on ⚡ Live here to run the orders (Settings → ☁ Cloud)':'⏳ checking who runs the orders…'); cSt.style.color=(stErr||noLive)?'#f87171':'#fbbf24';
     }else if(stOff){
       cSt.style.display='block'; cSt.style.color='#f87171';
-      cSt.textContent='⚠ NO device runs the orders'+(stRemote&&stRemote.ts?' since '+hm(stRemote.ts):'')+' - tap 📥 WA auto ON here';
+      cSt.textContent='⚠ NO device runs the orders'+(stRemote&&stRemote.ts?' since '+hm(stRemote.ts):'')+' - open IAT Orders on the main laptop';
     }else cSt.style.display='none';
     // the small icon: grey = OFF, green = ON, amber = sign in needed, red = error / other device; red number = things that need you
     const bad=(s==='err')||stOff||(runsHere()&&!!stErr);
@@ -10154,7 +10157,7 @@ function sendDriversWhatsAppFromPage(){
   let stBusy=false;
   // only a device whose list is in step with the others (⚡ Live connected) may run the orders
   const liveOK=()=>{ try{ return !!(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return false; } };
-  const eligible=()=>on&&tabOwner&&!window.IAT_ARCHIVE&&liveOK()&&(isStation||document.visibilityState==='visible');
+  const eligible=()=>on&&isStation&&tabOwner&&!window.IAT_ARCHIVE&&liveOK();
   async function stRead(t){
     const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store'});
     if(m.status===404) return {r:null,tag:''};
@@ -10179,7 +10182,7 @@ function sendDriversWhatsAppFromPage(){
   }
   function stBody(){
     const a=apGet()||{}, p=apPlan(), armed=apOn&&p.wa&&a.deadline&&(p.doF||p.doT);
-    return {device:DEV,station:true,pref:isStation,mobile:MOBILE,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
+    return {device:DEV,station:true,main:stMainId,pref:isStation,mobile:MOBILE,name:devName(),live:!!(typeof LIVE!=='undefined'&&LIVE.on),ts:Date.now(),
       imp:on,ap:apOn,apMin,pf:a.pf||0,pt:a.pt||0,pids:(a.pids||[]).slice(-300),man:(a.man||[]).slice(-50),deadline:armed?a.deadline:0,
       last:a.last||'',next:armed?hm(a.deadline)+' → '+apRange(p):''};
   }
@@ -10195,20 +10198,24 @@ function sendDriversWhatsAppFromPage(){
       stTok=t;
       const {r,tag}=await stRead(t);
       stRemote=r; if(r) stSeen=true;
+      if(r&&r.main&&!stForce&&r.main!==stMainId){ stMainId=r.main; LS.set('iat_main_id',stMainId); }
       const mine=!!(r&&r.device===DEV&&r.station!==false);
       if(!mine){ amLeader=false; apFollowStation(); }
       else if(r&&Array.isArray(r.pids)&&r.pids.length){ const a=apGet(); if(a&&r.pids.some(x=>!a.pids.includes(x))){ a.pids=[...new Set([...a.pids,...r.pids])]; apPut(a); } }   // printed ids only (numbers restart every day): never forget what the runner printed before a restart
       const fresh=leaderFresh();
-      // main device takes over from a non-main one; between two main devices the computer wins over a phone
-      const want=eligible()&&(mine||!fresh||(isStation&&(!r.pref||(!MOBILE&&r.mobile))));
+      const other=!!(r&&!mine), silent=Date.now()-stChangedAt>ST_STANDBY;
+      const want=eligible()&&(stForce||(stMainId===DEV)                          // the picked one: always
+        ||(!stMainId&&(mine||!other||!fresh||!r.pref||(!MOBILE&&r.mobile)))      // nobody picked yet: the first main device becomes it
+        ||(!!stMainId&&!MOBILE&&(mine||(other&&silent))));                       // standby laptop
       if(want){
         if(!mine&&r){                            // taking over: same auto-print switch + wait time as before
           if(typeof r.ap==='boolean'){ apOn=isStation?true:r.ap; LS.set('iat_ap_on',apOn); }
           if(r.apMin>=1&&r.apMin<=120){ apMin=r.apMin; LS.set('iat_ap_min',apMin); }
         }
+        if(stForce||!stMainId){ stMainId=DEV; LS.set('iat_main_id',DEV); }
         const body=stBody();
-        if(await stWrite(t,body,tag)){ stRemote=body; amLeader=true; stSeen=true; } else amLeader=false;
-      }else if(mine&&!eligible()){ amLeader=false; stRelease(); }
+        if(await stWrite(t,body,tag)){ stForce=false; stRemote=body; amLeader=true; stSeen=true; } else amLeader=false;
+      }else if(mine&&!eligible()){ if(amLeader) stRelease(); amLeader=false; }
       stErr='';
     }catch(e){ stErr=String(e.message||e); amLeader=false; console.warn('runner',e); }
     finally{
@@ -10232,9 +10239,10 @@ function sendDriversWhatsAppFromPage(){
   });
   async function setStation(v){
     if(window.IAT_ARCHIVE){ toast('Not in archive mode','err'); return; }
-    isStation=!!v; LS.set('iat_station',isStation);
+    isStation=!!v; stForce=isStation; LS.set('iat_station',isStation);
+    if(!isStation&&stMainId===DEV){ stRelease(); }
     if(isStation){ on=true; LS.set('iat_inc_on',true); if(!apOn){ apOn=true; LS.set('iat_ap_on',true); } toast('🖥 This is now the MAIN device: it runs the orders whenever it is open','ok'); }
-    else toast('Not the main device any more - it runs the orders only when no other device does','ok');
+    else toast('Not the main device any more - it only views. Pick another main device in Settings','ok');
     stBeat(); paint('ok'); apPaint(); stCard(); stBar();
   }
   window.iatStation={is:()=>isStation,set:setStation,runs:runsHere,who:()=>stRemote};
@@ -10245,14 +10253,14 @@ function sendDriversWhatsAppFromPage(){
     const b=document.getElementById('stationBtn'), st=document.getElementById('stationState');
     let who;
     if(runsHere()) who='⭐ <b style="color:var(--teal)">This device runs the orders now</b> (import + auto-print, '+apMin+' min after the first new order).';
-    else if(otherRuns()) who='⭐ <b style="color:var(--blue2)">'+esc(leaderName())+'</b> runs the orders (seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago). This device only views'+(on?' and takes over if it stops.':'.');
-    else who='<span style="color:var(--red)">⚠ No device runs the orders right now.</span> Turn 📥 WA auto ON on one device.';
+    else if(otherRuns()) who='⭐ <b style="color:var(--blue2)">'+esc(leaderName())+'</b> runs the orders (seen '+Math.max(0,Math.round((Date.now()-stChangedAt)/1000))+' s ago). Changes made here (orders, Loaded, Truck Sales) reach it through ⚡ Live.';
+    else who='<span style="color:var(--red)">⚠ No device runs the orders right now.</span> Open it on the main laptop.';
     st.innerHTML=who+'<br>This device: <b>'+esc(devName())+'</b>'+(isStation?' · <b style="color:var(--teal)">MAIN device</b> (takes over whenever it is open)':'')+(stErr?'<br><span style="color:var(--red)">⚠ '+esc(stErr)+'</span>':'');
     b.textContent=isStation?'Stop being the main device':'🖥 Make THIS the main device (laptop)'; b.className=isStation?'btn btn-ghost':'btn btn-teal';
   }
   window.iatStationToggle=()=>{
-    if(isStation){ if(confirm('Stop being the main device?\nIt will run the orders only when no other device does.')) setStation(false); return; }
-    if(confirm('Make THIS the main device?\n\n• Whenever it is open it runs the orders: imports the WhatsApp orders and sends the print ('+apMin+' min after the first new order)\n• The other devices stay live and only view; one of them takes over if it stops\n\nUse it on the company laptop.')) setStation(true);
+    if(isStation){ if(confirm('Stop being the main device?\nNobody imports or prints until you pick another main device.')) setStation(false); return; }
+    if(confirm('Make THIS the main device?\n\n• Whenever it is open it runs the orders: imports the WhatsApp orders and sends the print ('+apMin+' min after the first new order)\n• The other devices never import or print; changes made on them reach this one through Live\n\nUse it on the company laptop.')) setStation(true);
   };
   window.iatNameDevice=()=>{ const v=prompt('Name of this device (shown on the others):',devName()); if(v!==null){ LS.set('iat_dev_name',v.trim().slice(0,30)); stCard(); if(runsHere()) stBeat(); } };
 

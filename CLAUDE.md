@@ -11,7 +11,7 @@ Daily production orders for the chicken plant: reads WhatsApp order messages, le
 Not in this repo: the data sits on OneDrive and in Firebase. File and folder list: private repo iat-hub, `docs/FILES.md` and `docs/apps/iat-orders.md`. Names and drivers have one shared source each (see the same pages).
 
 ## Key behaviours (do not break)
-- Runner: exactly one open device with WA auto ON imports WhatsApp orders and auto-prints (15 min after first new order). Chosen by `iat_station.json` (eTag compare-and-swap, renewed every 20 s, taken over after 150 s). Laptop (`?station=1`, Desktop\IAT-Station-Start.bat) beats phones; needs Live connected.
+- Runner (owner 12-25): ONLY the main device picked in Settings → Cloud (the laptop, `?station=1`; its id = `main` in `iat_station.json`, eTag compare-and-swap, renewed every 20 s) imports WhatsApp orders, writes the feed and auto-prints (15 min after first new order). Phones and other pages never take over by themselves; their edits (orders, Loaded, Truck Sales) reach it through Live. Exception: the standby laptop (a computer opened with `?station=1`) after 10 min without the main one, which takes the job back when it returns. Needs Live connected.
 - Live order lists (`iat_orders`, `iat_to`) are merged per WhatsApp message in a Firestore transaction (`mergeOrders`, last shared copy in `iat_live_base`), never replaced: an order added on one device is not lost when another writes. Two new orders with one number: the shared one keeps it, the other takes the next free number.
 - Quotations feed (`iat_odoo_orders/<date>.json`): written right after an import, only after asking `iat_station.json` that this device still runs the orders; every call has a 20 s limit and a toast appears when it keeps failing.
 - Daily 10:00 Dubai rollover: archive, Excel copy, next day clean (PR #49). Orders for a later delivery date wait until the header date matches; moving the header later asks "start clean?" (PR #45/#48: rows keep `day`; Clear/Reset keep WA rows of the header date).
@@ -51,7 +51,8 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
-- 2026-12-25: Two devices running in turns no longer lose an order or reuse its number (MLS Silicon / Kanz 23): Live merges the order lists; the feed for the quotations app is written only by the real runner, at once, and never blocked by a call that hangs; runner take-over after 150 s (was 75). All open pages must be reloaded once.
+- 2026-12-25: Only the picked main device runs the orders; a phone or another open page never takes over by itself (before, any open page took over after 75 s of silence).
+- 2026-12-25: Two devices running in turns no longer lose an order or reuse its number (MLS Silicon / Kanz 23): Live merges the order lists; the feed for the quotations app is written only by the real runner, at once, and never blocked by a call that hangs; a silent runner counts as off after 150 s (was 75). All open pages must be reloaded once.
 - 2026-12-24: Runner restart safety: fix kind `renumber` only acts while the order still shares a number with another order of his (it moved Askim T8 to T19 on a restart); auto-print shares its printed ids (`ack.pr`) after each print and the runner keeps the ids stored in `iat_station.json` (T17 was missing from the list after a restart).
 - 2026-12-24: Tender: T.Orders cards, the tender list, the Excel tender sheet (AK) and "merge tender into Next Day" now group by customer + number, so a second order of a customer (own number from PR 74, note `order N`) is its own card and own sheet, not part of his first one (Khalid's 125 trays joined his old order).
 - 2026-12-24: 📦 Loaded: a send with no changes is allowed after an earlier send (writes an empty file = undo, quotations go back to the ordered quantities).
@@ -75,4 +76,3 @@ After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one 
 - 2026-12-20: Added the CLAUDE.md check (GitHub Action) that fails PRs changing code without CLAUDE.md.
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
 - 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
-- 2026-12-20: Internal details (paths, backend names, PIN scheme) moved to the private iat-hub; this file keeps only generic text.
