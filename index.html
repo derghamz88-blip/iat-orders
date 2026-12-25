@@ -8458,11 +8458,11 @@ function sendDriversWhatsAppFromPage(){
   // ══ ⭐ ONE DEVICE RUNS THE ORDERS (all devices stay live, none prints twice) ══
   // At any moment exactly ONE open device - the "runner" - imports the WhatsApp orders and auto-prints them.
   // The runner writes iat_station.json (OneDrive root) every 20 s. Every write is a compare-and-swap on the file's
-  // eTag (If-Match), so two devices can never both win. Runner closed / asleep / offline for 75 s -> the first device
+  // eTag (If-Match), so two devices can never both win. Runner closed / asleep / offline for 150 s (a hidden window beats only once a minute: 75 s made two devices swap the job) -> the first device
   // that is open with 📥 WA auto ON takes over and goes on from the runner's "printed up to" (and its print countdown).
   // The MAIN device (company laptop: Settings → ☁ Cloud, or ?station=1) takes over whenever it is open.
   // Phones give the job back as soon as they go to the background, so a phone in a pocket never holds it.
-  const ST_FILE='iat_station.json', ST_ALIVE=75000, ST_BEAT=20000;
+  const ST_FILE='iat_station.json', ST_ALIVE=150000, ST_BEAT=20000;
   const MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   // ?station=1 is the laptop's link. On a phone it is ignored (a phone becomes main only from the Settings button)
   try{ const q=new URLSearchParams(location.search).get('station'); if(!window.IAT_ARCHIVE){ if(q==='1'&&!MOBILE) LS.set('iat_station',true); else if(q==='0') LS.set('iat_station',false);
@@ -9549,7 +9549,9 @@ function sendDriversWhatsAppFromPage(){
         }
         dirty=true; LS.set('iat_inc_ack',ack);
       }
+      if(todo.length){ try{ LIVE.flush(); }catch(e){} }      // share the new orders at once (timers of a hidden window can wait a minute)
       if(dirty) await writeAck(t);
+      if(todo.length) feedTick(true);
       paint('ok');
     }catch(e){console.warn('WA auto-import',e);paint('err');}
     finally{polling=false;}
@@ -9595,24 +9597,27 @@ function sendDriversWhatsAppFromPage(){
     orders.forEach(r=>{ if(r.isTender&&r.twa&&!seenT.has(r.twa)) put(Object.assign({},r,{waId:r.twa,num:r.tNum,poRef:r.tpo||'',poKey:''}),'tender'); });
     return [...msgs.values()];
   }
+  let feedErrs=0;
+  const feedT=(ms,p)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('no answer from OneDrive')),ms))]);   // a call that hangs must not block the feed
   async function feedTick(force){
-    if(feedBusy||window.IAT_ARCHIVE||!runsHere()) return;
+    if(feedBusy||window.IAT_ARCHIVE||!runsHere()||!liveOK()) return;
     const date=hdrDate(); if(!isDate(date)) return;
     const list=feedBuild(); if(!list.length) return;
     const sig=date+'|'+JSON.stringify(list);
     if(sig===feedSig||(!force&&Date.now()-feedAt<FEED_EVERY)) return;
     feedBusy=true;
     try{
-      const t=await tok(); if(!t) return;
+      const t=await feedT(20000,tok()); if(!t) throw new Error('sign in to OneDrive');
       const name=FEED_DIR+'/'+date+'.json';
-      let prev=null; try{ prev=await readJSON(name,t); }catch(e){}
+      let prev=null; try{ prev=await feedT(20000,readJSON(name,t)); }catch(e){}
+      if(!(await feedT(20000,stConfirm(t)))) return;   // asked right before writing: a device that slept and woke up must not write its old list (12-25)
       const now=new Set(list.map(e=>e.waId)), at=Date.now();
       const gone=((prev&&Array.isArray(prev.orders))?prev.orders:[]).filter(e=>e&&e.waId&&!now.has(e.waId)).map(e=>Object.assign({},e,{gone:true,gone_at:e.gone_at||at}));
       const body={date,at,device:DEV,sync:3,orders:list.concat(gone)};   // sync:2 = this app takes cancel / lines fixes (unify 12-19), 3 = also add (12-22)
-      const r=await fetch(G+name+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const r=await fetch(G+name+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
       if(!r.ok) throw new Error('feed write '+r.status);
-      feedSig=sig; feedAt=at; LS.set('iat_feed_sig',feedSig);
-    }catch(e){ console.warn('quotations feed',e); }
+      feedErrs=0; feedSig=sig; feedAt=at; LS.set('iat_feed_sig',feedSig);
+    }catch(e){ console.warn('quotations feed',e); if(++feedErrs%8===4) toast('⚠ The orders list for the quotations app is not written ('+(e.message||e)+') - still trying','err'); }
     finally{ feedBusy=false; }
   }
   window.__iatFeedBuild=feedBuild;
@@ -10208,7 +10213,7 @@ function sendDriversWhatsAppFromPage(){
     }catch(e){ stErr=String(e.message||e); amLeader=false; console.warn('runner',e); }
     finally{
       stBusy=false;
-      if(amLeader&&!stWasLeader){ toast('⭐ This device now runs the orders (import + auto-print)','ok'); setTimeout(()=>poll(false),300); }
+      if(amLeader&&!stWasLeader){ feedSig=''; toast('⭐ This device now runs the orders (import + auto-print)','ok'); setTimeout(()=>poll(false),300); }
       if(!amLeader&&stWasLeader) toast('⭐ '+(otherRuns()?leaderName():'Another device')+' runs the orders now - this device only views','ok');
       stWasLeader=amLeader;
       paint('ok'); apPaint(); stBar(); stCard();
@@ -10948,6 +10953,66 @@ const LIVE=(()=>{
   const seen=(()=>{ try{ return JSON.parse(localStorage.getItem('iat_live_seen')||'{}')||{}; }catch{ return {}; } })();
   const see=(k,ts)=>{ if(!ts) return; seen[k]=ts; try{ localStorage.setItem('iat_live_seen',JSON.stringify(seen)); }catch{} };
   const on=()=>localStorage.getItem('iat_live')==='1';
+  // ── the two order lists are MERGED, never replaced (12-25: two devices took turns, one wrote its list over the other's
+  // and MLS Silicon was lost, its number went to the next order). base = the last shared version this device had.
+  const MKEYS=new Set(['iat_orders','iat_to']), busyK=new Set();
+  const base=(()=>{ try{ return JSON.parse(localStorage.getItem('iat_live_base')||'{}')||{}; }catch{ return {}; } })();
+  const setBase=(k,raw)=>{ if(!MKEYS.has(k)) return; base[k]=raw; try{ localStorage.setItem('iat_live_base',JSON.stringify(base)); }catch{} };
+  const rowsOf=raw=>{ try{ const a=JSON.parse(raw); return Array.isArray(a)?a:[]; }catch{ return []; } };
+  const ordKey=r=>r.isTender?'t|'+(r.twa||'')+'|'+(r.tNum||r.num||'')+'|'+r.customer:r.waId?'w|'+r.waId:'h|'+(r.num||'')+'|'+r.customer;
+  const grp=a=>{ const m=new Map(); a.forEach(r=>{ if(!r) return; const k=ordKey(r); if(!m.has(k)) m.set(k,[]); m.get(k).push(r); }); return m; };
+  // b = base, l = this device, s = shared now. One order (WhatsApp message) at a time: new on either side stays, taken out on
+  // either side goes, changed on one side = that change, changed on both = field by field (this device wins the same field).
+  function mergeOrders(k,bRaw,lRaw,sRaw){
+    const B=grp(rowsOf(bRaw)), L=grp(rowsOf(lRaw)), S=grp(rowsOf(sRaw)), J=JSON.stringify, out=[], mine=[];
+    L.forEach((l,key)=>{
+      const b=B.get(key), s=S.get(key);
+      if(!s){ if(!b) mine.push([key,l]); else if(J(l)!==J(b)) out.push([key,l]); return; }   // changed here while taken out there: kept (never lose an order)
+      if(!b||J(s)===J(b)||J(l)===J(s)){ out.push([key,l]); return; }
+      if(J(l)===J(b)){ out.push([key,s]); return; }
+      if(l.length!==s.length||l.length!==b.length){ out.push([key,l]); return; }
+      out.push([key,l.map((r,i)=>{ const o=Object.assign({},s[i]); new Set([...Object.keys(r),...Object.keys(b[i])]).forEach(f=>{ if(J(r[f])!==J(b[i][f])){ if(r[f]===undefined) delete o[f]; else o[f]=r[f]; } }); return o; })]);
+    });
+    S.forEach((s,key)=>{ if(!L.has(key)&&(!B.has(key)||J(s)!==J(B.get(key)))) out.push([key,s]); });
+    // both devices gave the same number to two different new orders: the shared one keeps it, the one only this device has takes the next free number
+    const numOf=g=>g[0].isTender?0:Number(g[0].num)||0, used=new Set(out.map(x=>numOf(x[1])).filter(Boolean));
+    let top=Math.max(0,...used,...mine.map(x=>numOf(x[1])));
+    try{ top=Math.max(top,k==='iat_to'?nextTenderNum():nextOrderNum()-1); }catch(e){}
+    mine.forEach(([key,g])=>{ const n=numOf(g); if(n&&used.has(n)&&g[0].waId){ top++; g=g.map(r=>Object.assign({},r,{num:top})); } if(numOf(g)) used.add(numOf(g)); out.push([key,g]); });
+    return J([].concat(...out.map(x=>x[1])));
+  }
+  window.__iatMergeOrders=mergeOrders;
+  // write an order list: read what is shared now, merge, write - in one transaction, so no device can overwrite another
+  async function pushOrders(k,sent){
+    const {fs}=fb, ref=fs.doc(db,COL,k); busyK.add(k); inFlight++;
+    let ok=false;
+    try{
+      const b0=base[k]; let m=sent; const ts=Date.now();
+      await fs.runTransaction(db,async tx=>{
+        const d=await tx.get(ref), s=d.exists()?d.data().v:null;
+        m=(s==null||s===b0||s===sent)?sent:mergeOrders(k,b0==null?s:b0,sent,s);
+        tx.set(ref,{v:m,ts,by:dev});
+      });
+      ok=true; see(k,ts);
+      const cur=localStorage.getItem(k);
+      if(cur===sent){ setBase(k,m); if(m!==sent){ apply(k,JSON.parse(m)); refresh(); } }
+      else { const again=mergeOrders(k,sent,cur,m); setBase(k,m); if(again!==cur){ apply(k,JSON.parse(again)); refresh(); } if(again!==m) pending.set(k,again); }   // changed here meanwhile
+    }catch(e){
+      console.warn('live write',k,e); if(!pending.has(k)) pending.set(k,localStorage.getItem(k));
+      if(navigator.onLine&&e.code!=='unavailable') toast('Live save failed, trying again: '+(e.code||e.message),'err');
+    }finally{
+      busyK.delete(k); inFlight--;
+      if(ok&&!pending.has(k)) try{ const d=await fs.getDoc(ref); if(d.exists()&&!busyK.has(k)&&!pending.has(k)&&!d.metadata.hasPendingWrites) incoming(k,d.data().v,d.data().ts); }catch(e){}   // a version that came during the write
+      if(!inFlight) paint(ok&&navigator.onLine?'live':navigator.onLine?'error':'offline');
+      if(pending.size&&!flushT) flushT=setTimeout(flush,ok?350:5000);
+    }
+  }
+  function incoming(k,raw,ts){
+    see(k,ts); setBase(k,raw);
+    if(raw===localStorage.getItem(k)) return false;
+    let val; try{val=JSON.parse(raw);}catch{return false;}
+    apply(k,val); refresh(); return true;
+  }
 
   async function load(){
     if(fb) return fb;
@@ -11045,7 +11110,9 @@ const LIVE=(()=>{
     const {fs}=fb; const items=[...pending.entries()]; pending.clear();
     paint('saving');
     for(const [k,v] of items){
+      if(MKEYS.has(k)&&busyK.has(k)){ pending.set(k,v); continue; }        // one write at a time: goes when the running one ends
       if(v&&v.length>900000){ toast('⚠ Live: "'+k+'" is too big to sync','err'); continue; }
+      if(MKEYS.has(k)&&v!=null){ pushOrders(k,v); continue; }
       inFlight++;
       const ts=Date.now();
       fs.setDoc(fs.doc(db,COL,k),{v:v==null?'null':v,ts,by:dev})
@@ -11067,10 +11134,10 @@ const LIVE=(()=>{
       if(!synced){
         synced=true;
         // changes made here before the newest data arrived were made on old data: the server wins
-        const lost=[...pending.keys()].filter(k=>snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
+        const lost=[...pending.keys()].filter(k=>!(MKEYS.has(k)&&base[k]!=null)&&snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
         lost.forEach(k=>pending.delete(k));
         if(lost.some(k=>k!=='iat_drvmap'&&k!=='iat_ts'&&k!=='iat_ld')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
-        snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)) return; see(k,d.data().ts); const raw=d.data().v; if(raw===localStorage.getItem(k)) return;
+        snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)||busyK.has(k)) return; see(k,d.data().ts); const raw=d.data().v; setBase(k,raw); if(raw===localStorage.getItem(k)) return;
           let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
         if(changed) refresh();
         if(pending.size) flush();
@@ -11080,9 +11147,9 @@ const LIVE=(()=>{
       snap.docChanges().forEach(ch=>{
         if(ch.type==='removed') return;
         const d=ch.doc; const k=d.id;
-        if(!KSET.has(k)||d.metadata.hasPendingWrites||pending.has(k)) return;
+        if(!KSET.has(k)||d.metadata.hasPendingWrites||pending.has(k)||busyK.has(k)) return;
         see(k,d.data().ts);
-        const raw=d.data().v;
+        const raw=d.data().v; setBase(k,raw);
         if(raw===localStorage.getItem(k)) return;
         let val; try{val=JSON.parse(raw);}catch{return;}
         apply(k,val); changed=true;
@@ -11145,7 +11212,7 @@ const LIVE=(()=>{
         paint(); return;
       }
       confDlg('Turn on Live? The data on this phone will be replaced by the shared live data.',()=>{
-        docs.forEach(d=>{ try{ apply(d.id,JSON.parse(d.data().v)); }catch{} });
+        docs.forEach(d=>{ try{ setBase(d.id,d.data().v); apply(d.id,JSON.parse(d.data().v)); }catch{} });
         localStorage.setItem('iat_live','1'); localStorage.removeItem('iat_dirty');
         listen(); paint('live'); refresh(); toast('⚡ Live is ON','ok');
       });
