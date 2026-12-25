@@ -8642,10 +8642,11 @@ function sendDriversWhatsAppFromPage(){
     await initMsal();
     const acc=msalApp.getAllAccounts();
     if(!acc.length) return null;
-    try{return (await msalApp.acquireTokenSilent({scopes:['Files.ReadWrite'],account:acc[0]})).accessToken;}catch(e){return null;}
+    try{return (await feedT(20000,msalApp.acquireTokenSilent({scopes:['Files.ReadWrite'],account:acc[0]}))).accessToken;}catch(e){return null;}
   }
+  // every OneDrive call of the runner has a 20 s limit: one that hangs froze the beat, and another open page took the job (12-25)
   async function readJSON(name,t){
-    const r=await fetch(G+name+':/content',{headers:{Authorization:'Bearer '+t},cache:'no-store'});
+    const r=await fetch(G+name+':/content',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:AbortSignal.timeout(20000)});
     if(r.status===404) return null;
     if(!r.ok) throw new Error('Graph '+r.status);
     const s=(await r.text()).replace(/^\uFEFF/,'').trim();
@@ -8666,7 +8667,7 @@ function sendDriversWhatsAppFromPage(){
     ack.imported=ack.imported.slice(-600); ack.alerted=ack.alerted.slice(-300);
     const k=Object.keys(ack.failed); if(k.length>200) k.slice(0,k.length-200).forEach(x=>delete ack.failed[x]);
     ack.ts=Date.now(); ack.device=DEV; LS.set('iat_inc_ack',ack);
-    const r=await fetch(G+ACK_FILE+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(ack)});
+    const r=await fetch(G+ACK_FILE+':/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(ack),signal:AbortSignal.timeout(20000)});
     if(!r.ok) throw new Error('ack write '+r.status);
     dirty=false;
   }
@@ -9552,9 +9553,12 @@ function sendDriversWhatsAppFromPage(){
         }
         dirty=true; LS.set('iat_inc_ack',ack);
       }
-      if(todo.length){ try{ LIVE.flush(); }catch(e){} }      // share the new orders at once (timers of a hidden window can wait a minute)
+      incKnow(todo.map(o=>o.id));
+      const miss=incLost(list); let lost=0;                         // imported by another page and lost on the way: bring them in
+      if(miss.length&&await stConfirm(t)) miss.forEach(o=>{ if(incAgain(o)) lost++; });
+      if(todo.length||lost){ try{ LIVE.flush(); }catch(e){} }      // share the new orders at once (timers of a hidden window can wait a minute)
       if(dirty) await writeAck(t);
-      if(todo.length) feedTick(true);
+      if(todo.length||lost) feedTick(true);
       paint('ok');
     }catch(e){console.warn('WA auto-import',e);paint('err');}
     finally{polling=false;}
@@ -9565,7 +9569,7 @@ function sendDriversWhatsAppFromPage(){
   // changes a quotation: the laptop app only compares it with its own reading and reports the differences.
   // An order that is no longer in the list stays in the file with gone:true (never written when the list is empty, e.g. after Clear).
   const FEED_DIR='iat_odoo_orders', FEED_EVERY=60000;
-  let feedSig=LS.get('iat_feed_sig',''), feedAt=0, feedBusy=false;
+  let feedSig=LS.get('iat_feed_sig',''), feedAt=0, feedChk=0, feedBusy=false;
   function feedPids(){
     const m=new Map();
     try{ (ODOO_C&&Array.isArray(ODOO_C.customers)?ODOO_C.customers:[]).forEach(c=>{ if(c&&c.id&&c.name) m.set(_renKey(c.name),c.id); }); }catch(e){}
@@ -9607,11 +9611,16 @@ function sendDriversWhatsAppFromPage(){
     const date=hdrDate(); if(!isDate(date)) return;
     const list=feedBuild(); if(!list.length) return;
     const sig=date+'|'+JSON.stringify(list);
-    if(sig===feedSig||(!force&&Date.now()-feedAt<FEED_EVERY)) return;
+    const same=sig===feedSig;
+    if(same?Date.now()-feedChk<FEED_EVERY:(!force&&Date.now()-feedAt<FEED_EVERY)) return;
     feedBusy=true;
     try{
       const t=await feedT(20000,tok()); if(!t) throw new Error('sign in to OneDrive');
       const name=FEED_DIR+'/'+date+'.json';
+      if(same){                                          // nothing new here: once a minute see that no old page wrote its own list over ours (12-25)
+        feedChk=Date.now(); const cur=await feedT(20000,readJSON(name,t));
+        if(cur&&cur.device===DEV) return;
+      }
       let prev=null; try{ prev=await feedT(20000,readJSON(name,t)); }catch(e){}
       if(!(await feedT(20000,stConfirm(t)))) return;   // asked right before writing: a device that slept and woke up must not write its old list (12-25)
       const now=new Set(list.map(e=>e.waId)), at=Date.now();
@@ -9731,6 +9740,50 @@ function sendDriversWhatsAppFromPage(){
     toast('📥 '+cust+': corrected on WhatsApp - '+nl.length+' item(s) added','ok');
     return 'yes';
   }
+  // readd (12-25) = an order that was imported once and then lost from the list (MLS Silicon: another open page wrote its own list
+  // over it). The original WhatsApp text comes in again under the same message id, with a new number at the end.
+  function fxReadd(f,R,bin){
+    if(bin[String(f.msg)]||R.all.length||R.m.length) return 'no';
+    if(!curOK||busyReason()||!LIVE.settled) return 'wait';
+    const o=curList.find(x=>x&&x.id&&waMsg(x.id)===String(f.msg)), hd=hdrDate();
+    if(!o||(isDate(o.delivery_date)&&o.delivery_date<hd)) return 'no';
+    if(isDate(o.delivery_date)&&o.delivery_date!==hd) return 'wait';
+    return incAgain(o)?'yes':'no';
+  }
+  function incAgain(o){
+    try{
+      if(String(o.category||'').toUpperCase()==='TENDER') importTender(o); else importFresh(o);
+      incKnow([o.id]);
+      if(!ack.imported.includes(o.id)){ ack.imported.push(o.id); dirty=true; LS.set('iat_inc_ack',ack); }
+      notInExcel++; LS.set('iat_inc_notxl',notInExcel);
+      toast('📥 '+(o.customer_raw||'?')+': was missing from the list - added again at the end','ok');
+      return true;
+    }catch(e){ incKnow([o.id]); if(!(e&&e.dup)) toast('⚠ '+(o.customer_raw||'?')+' is missing from the list and could not be added: '+(e.message||e),'err'); return false; }
+  }
+  // Every WhatsApp order this device ever had in its list (3 days). An order marked imported that was NEVER here was imported by
+  // another page and lost on the way: the runner brings it in. One that was here and is gone was taken out on purpose: never again.
+  const known=LS.get('iat_inc_known',null)||{from:Date.now(),ids:{}};
+  function incKnow(ids){
+    let ch=false; ids.forEach(i=>{ if(i&&!known.ids[i]){ known.ids[i]=Date.now(); ch=true; } });
+    if(!ch) return;
+    const cut=Date.now()-3*86400000; Object.keys(known.ids).forEach(i=>{ if(known.ids[i]<cut) delete known.ids[i]; });
+    LS.set('iat_inc_known',known);
+  }
+  LS.set('iat_inc_known',known);
+  const incSeeLists=()=>incKnow([].concat(orders.map(r=>r.waId||r.twa),tenderOrders.map(r=>r.waId)));
+  const LOST_WAIT=180000;                       // time for the other page's list to arrive through Live
+  function incLost(list){
+    if(!liveOK()||!LIVE.settled) return [];                     // the shared list must be here first
+    incSeeLists();
+    if(busyReason()) return [];
+    const hd=hdrDate(), bin=LS.get('iat_cancel_bin',{})||{};
+    return list.filter(o=>{
+      if(!o||!o.id||known.ids[o.id]||!ack.imported.includes(o.id)||o.delivery_date!==hd) return false;
+      const cat=String(o.category||'').toUpperCase(); if(cat!=='FRESH'&&cat!=='TENDER') return false;
+      const at=Date.parse(o.sent_at||o.received_at||'')||0, inAt=Math.max(at,Date.parse(o.done_at||'')||0);
+      return at>=known.from&&Date.now()-inAt>=LOST_WAIT&&!bin[waMsg(o.id)];
+    });
+  }
   function fixApply(fx){
     const done=new Set(LS.get('iat_fix_done',[])); let ch=false, n=0;
     const bin=LS.get('iat_cancel_bin',{})||{}; let binCh=false;
@@ -9740,6 +9793,7 @@ function sendDriversWhatsAppFromPage(){
       if(f.kind==='uncancel'){ done.add(f.id); if(fxUncancel(f,R,bin)){ ch=true; n++; } binCh=true; return; }
       if(f.kind==='add'){ if((fx||[]).some(x=>x!==f&&x.kind==='add'&&x.msg===f.msg&&Number(x.ts)>Number(f.ts))){ done.add(f.id); return; }   // corrected again since
         const r=fxAdd(f,R,bin); if(r!=='wait') done.add(f.id); if(r==='yes'){ ch=true; n++; } return; }
+      if(f.kind==='readd'){ const r=fxReadd(f,R,bin); if(r!=='wait') done.add(f.id); if(r==='yes'){ ch=true; n++; } return; }
       if(!R.all.length&&!R.m.length){ if(Date.now()-(Number(f.ts)||0)*1000>86400000) done.add(f.id); return; }   // that order is not here (yet)
       done.add(f.id);
       if(f.kind==='renumber'){                                           // 12-24: a tender order that was merged into his earlier sheet becomes its own sheet (new number at the end)
@@ -10159,7 +10213,7 @@ function sendDriversWhatsAppFromPage(){
   const liveOK=()=>{ try{ return !!(LIVE.on&&LIVE.user&&['live','saving'].includes(LIVE.state)); }catch(e){ return false; } };
   const eligible=()=>on&&isStation&&tabOwner&&!window.IAT_ARCHIVE&&liveOK();
   async function stRead(t){
-    const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store'});
+    const m=await fetch(G+ST_FILE,{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:AbortSignal.timeout(20000)});
     if(m.status===404) return {r:null,tag:''};
     if(!m.ok) throw new Error('OneDrive '+m.status);
     const meta=await m.json(), tag=meta.eTag||'';
@@ -10173,7 +10227,7 @@ function sendDriversWhatsAppFromPage(){
     const h={Authorization:'Bearer '+t,'Content-Type':'application/json'};
     let url=G+ST_FILE+':/content';
     if(tag) h['If-Match']=tag; else url+='?@microsoft.graph.conflictBehavior=fail';
-    const w=await fetch(url,{method:'PUT',headers:h,body:JSON.stringify(body)});
+    const w=await fetch(url,{method:'PUT',headers:h,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
     if(w.status===412||w.status===409) return false;                 // someone else wrote first: they win
     if(!w.ok) throw new Error('OneDrive '+w.status);
     try{ stTag=(await w.json()).eTag||''; }catch(e){ stTag=''; }
@@ -10245,7 +10299,8 @@ function sendDriversWhatsAppFromPage(){
     else toast('Not the main device any more - it only views. Pick another main device in Settings','ok');
     stBeat(); paint('ok'); apPaint(); stCard(); stBar();
   }
-  window.iatStation={is:()=>isStation,set:setStation,runs:runsHere,who:()=>stRemote};
+  window.iatStation={is:()=>isStation,set:setStation,runs:runsHere,who:()=>stRemote,
+    guards:()=>!window.IAT_ARCHIVE&&(runsHere()||(isStation&&(!stMainId||stMainId===DEV)))};   // this device repairs the shared order lists (see Live)
 
   // ── card in Settings → ☁ Cloud ──
   function stCard(){
@@ -10965,7 +11020,7 @@ const LIVE=(()=>{
   // and MLS Silicon was lost, its number went to the next order). base = the last shared version this device had.
   const MKEYS=new Set(['iat_orders','iat_to']), busyK=new Set();
   const base=(()=>{ try{ return JSON.parse(localStorage.getItem('iat_live_base')||'{}')||{}; }catch{ return {}; } })();
-  const setBase=(k,raw)=>{ if(!MKEYS.has(k)) return; base[k]=raw; try{ localStorage.setItem('iat_live_base',JSON.stringify(base)); }catch{} };
+  const setBase=(k,raw)=>{ if(!MKEYS.has(k)) return; remember(k,raw); base[k]=raw; try{ localStorage.setItem('iat_live_base',JSON.stringify(base)); }catch{} };
   const rowsOf=raw=>{ try{ const a=JSON.parse(raw); return Array.isArray(a)?a:[]; }catch{ return []; } };
   const ordKey=r=>r.isTender?'t|'+(r.twa||'')+'|'+(r.tNum||r.num||'')+'|'+r.customer:r.waId?'w|'+r.waId:'h|'+(r.num||'')+'|'+r.customer;
   const grp=a=>{ const m=new Map(); a.forEach(r=>{ if(!r) return; const k=ordKey(r); if(!m.has(k)) m.set(k,[]); m.get(k).push(r); }); return m; };
@@ -10990,16 +11045,66 @@ const LIVE=(()=>{
     return J([].concat(...out.map(x=>x[1])));
   }
   window.__iatMergeOrders=mergeOrders;
+  // ── a page still open on an OLD version writes its whole list over the shared one (Dergham 12-25: the other devices cannot be
+  // reloaded, the main laptop alone must protect the lists). This version signs its writes (`by` starts with MARK). The main device
+  // (iatStation.guards) takes a list without the signature only as news: new orders and edits come in; an order missing there stays
+  // here, an older version of an order or one that was taken out here is ignored, numbers given here stay. Then it writes the list back.
+  const MARK='m2:', signed=x=>!!x&&String(x.by||'').startsWith(MARK);
+  const guards=()=>{ try{ return !!window.iatStation.guards(); }catch(e){ return false; } };
+  const hdr=()=>(document.getElementById('orderDate')||{}).value||'';
+  const hist=(()=>{ try{ return JSON.parse(localStorage.getItem('iat_live_hist')||'{}')||{}; }catch{ return {}; } })();   // list -> order -> {t last here, d its day, h: versions it had here}
+  const verOf=g=>{ const t=JSON.stringify(g.map(r=>Object.keys(r).filter(f=>f!=='driver').sort().map(f=>[f,r[f]]))); let h=5381; for(let i=0;i<t.length;i++) h=((h*33)^t.charCodeAt(i))>>>0; return h.toString(36)+t.length; };   // no driver: drivers travel in iat_drvmap
+  function remember(k,raw){
+    if(!guards()) return;
+    const H=hist[k]=hist[k]||{}, now=Date.now(); let ch=false;
+    grp(rowsOf(raw)).forEach((g,key)=>{
+      const e=H[key]=H[key]||{t:0,d:g[0].day||hdr(),h:[]}, v=verOf(g);
+      if(g[0].day&&e.d!==g[0].day){ e.d=g[0].day; ch=true; }
+      if(!e.h.includes(v)){ e.h.push(v); if(e.h.length>20) e.h.shift(); ch=true; }
+      if(now-e.t>3600000){ e.t=now; ch=true; }
+    });
+    if(!ch) return;
+    Object.keys(H).forEach(x=>{ if(now-H[x].t>4*86400000) delete H[x]; });
+    try{ localStorage.setItem('iat_live_hist',JSON.stringify(hist)); }catch{}
+  }
+  let otherOrders='[]';                                              // newest iat_orders as it came from Live
+  function repair(k,sRaw){                                           // -> the shared list as it should be, from an unsigned one
+    const bRaw=base[k]; if(bRaw==null) return sRaw;
+    const B=grp(rowsOf(bRaw)), S=grp(rowsOf(sRaw)), H=hist[k]||{}, day=hdr(), out=[]; let kept=0;
+    const moved=new Set(k==='iat_to'?rowsOf(otherOrders).concat(orders).filter(r=>r&&r.isTender&&r.twa).map(r=>r.twa):[]);   // tender orders moved into the Loading list
+    B.forEach((b,key)=>{
+      const s=S.get(key);
+      if(s){ out.push(...(((H[key]||{}).h||[]).includes(verOf(s))?b:s)); return; }
+      const d=b[0].day||(H[key]||{}).d||'';
+      if((d&&day&&d<day)||(b[0].waId&&moved.has(b[0].waId))) return;   // a finished day / moved: really gone
+      out.push(...b); kept++;
+    });
+    S.forEach((s,key)=>{ if(!B.has(key)&&!H[key]&&!(s[0].day&&day&&s[0].day<day)) out.push(...s); });
+    if(kept) try{ toast('🛡 An old open page sent a list without '+kept+' order(s): kept here','ok'); }catch(e){}
+    return mergeOrders(k,bRaw,JSON.stringify(out),bRaw);             // a new order that took a number already used here gets the next free one
+  }
+  window.__iatRepair=repair;
+  // true = an unsigned list came and this device repairs it: read again, repaired and written back by pushOrders
+  function guarded(k,x){
+    if(!MKEYS.has(k)) return false;
+    if(k==='iat_orders') otherOrders=x.v;
+    if(signed(x)||!guards()) return false;
+    const again=()=>{ pending.set(k,localStorage.getItem(k)||'[]'); clearTimeout(flushT); flushT=setTimeout(flush,350); };
+    if(base[k]==null){ setTimeout(again,0); return false; }          // nothing to compare with yet (first start): take it as it is, then sign it
+    again(); return true;
+  }
   // write an order list: read what is shared now, merge, write - in one transaction, so no device can overwrite another
   async function pushOrders(k,sent){
+    remember(k,sent);
     const {fs}=fb, ref=fs.doc(db,COL,k); busyK.add(k); inFlight++;
     let ok=false;
     try{
       const b0=base[k]; let m=sent; const ts=Date.now();
       await fs.runTransaction(db,async tx=>{
-        const d=await tx.get(ref), s=d.exists()?d.data().v:null;
+        const d=await tx.get(ref), x=d.exists()?d.data():null, g=guards(); let s=x?x.v:null;
+        if(x&&g&&!signed(x)) s=repair(k,s);
         m=(s==null||s===b0||s===sent)?sent:mergeOrders(k,b0==null?s:b0,sent,s);
-        tx.set(ref,{v:m,ts,by:dev});
+        tx.set(ref,{v:m,ts,by:(g||!x||signed(x)?MARK:'')+dev});      // an unsigned list stays unsigned until the main device has checked it
       });
       ok=true; see(k,ts);
       const cur=localStorage.getItem(k);
@@ -11010,11 +11115,12 @@ const LIVE=(()=>{
       if(navigator.onLine&&e.code!=='unavailable') toast('Live save failed, trying again: '+(e.code||e.message),'err');
     }finally{
       busyK.delete(k); inFlight--;
-      if(ok&&!pending.has(k)) try{ const d=await fs.getDoc(ref); if(d.exists()&&!busyK.has(k)&&!pending.has(k)&&!d.metadata.hasPendingWrites) incoming(k,d.data().v,d.data().ts); }catch(e){}   // a version that came during the write
+      if(ok&&!pending.has(k)) try{ const d=await fs.getDoc(ref); if(d.exists()&&!busyK.has(k)&&!pending.has(k)&&!d.metadata.hasPendingWrites&&!guarded(k,d.data())) incoming(k,d.data().v,d.data().ts); }catch(e){}   // a version that came during the write
       if(!inFlight) paint(ok&&navigator.onLine?'live':navigator.onLine?'error':'offline');
       if(pending.size&&!flushT) flushT=setTimeout(flush,ok?350:5000);
     }
   }
+  const dateFirst=a=>a.slice().sort((x,y)=>(y.id==='iat_date')-(x.id==='iat_date'));   // the header date decides which orders belong to a finished day
   function incoming(k,raw,ts){
     see(k,ts); setBase(k,raw);
     if(raw===localStorage.getItem(k)) return false;
@@ -11145,17 +11251,17 @@ const LIVE=(()=>{
         const lost=[...pending.keys()].filter(k=>!(MKEYS.has(k)&&base[k]!=null)&&snap.docs.some(d=>d.id===k&&d.data().v!==pending.get(k)&&(d.data().ts||0)>(seen[k]||0)));
         lost.forEach(k=>pending.delete(k));
         if(lost.some(k=>k!=='iat_drvmap'&&k!=='iat_ts'&&k!=='iat_ld')) try{ toast('⚠ Live: newest data loaded from the other devices. Check your last change and do it again if it is missing','err'); }catch{}
-        snap.docs.forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)||busyK.has(k)) return; see(k,d.data().ts); const raw=d.data().v; setBase(k,raw); if(raw===localStorage.getItem(k)) return;
+        dateFirst(snap.docs).forEach(d=>{ const k=d.id; if(!KSET.has(k)||pending.has(k)||busyK.has(k)) return; if(guarded(k,d.data())) return; see(k,d.data().ts); const raw=d.data().v; setBase(k,raw); if(raw===localStorage.getItem(k)) return;
           let val; try{val=JSON.parse(raw);}catch{return;} apply(k,val); changed=true; });
         if(changed) refresh();
         if(pending.size) flush();
         if(!inFlight) paint('live');
         return;
       }
-      snap.docChanges().forEach(ch=>{
-        if(ch.type==='removed') return;
-        const d=ch.doc; const k=d.id;
+      dateFirst(snap.docChanges().filter(ch=>ch.type!=='removed').map(ch=>ch.doc)).forEach(d=>{
+        const k=d.id;
         if(!KSET.has(k)||d.metadata.hasPendingWrites||pending.has(k)||busyK.has(k)) return;
+        if(guarded(k,d.data())) return;
         see(k,d.data().ts);
         const raw=d.data().v; setBase(k,raw);
         if(raw===localStorage.getItem(k)) return;
@@ -11254,7 +11360,7 @@ const LIVE=(()=>{
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&pending.size) flush(); });
 
   if(on()) start(); else setTimeout(()=>paint('off'),500);
-  return {turnOn,turnOff,resetPw,info,flush,get user(){return user;},get on(){return on();},get state(){return state;},paint,start:()=>{ if(!fb) start(); }};
+  return {turnOn,turnOff,resetPw,info,flush,get user(){return user;},get on(){return on();},get state(){return state;},get settled(){return synced&&!pending.size&&!inFlight;},paint,start:()=>{ if(!fb) start(); }};
 })();
 </script>
 
