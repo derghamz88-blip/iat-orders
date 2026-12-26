@@ -460,6 +460,16 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 .ld-in select{width:auto}.ld-res{font-weight:700;font-size:.8rem;width:100%}
 .ld-line.chg .ld-res{color:var(--amber)}.ld-line.x .ld-res{color:var(--red)}
 .ld-line.x .ld-ord{text-decoration:line-through}
+.ld-tabs{display:flex;gap:4px}.ld-tabs .btn.on{background:var(--teal);color:#000}
+.fz-drv{background:var(--s1);border:1px solid var(--b2);border-radius:12px;margin:10px 0;padding:8px}
+.fz-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between}
+.fz-name{font-weight:800;font-size:1rem}.fz-tot{font-size:.78rem;color:var(--muted)}.fz-tot b{color:var(--txt)}.fz-tot .neg{color:var(--red)}
+.fz-cap{width:64px;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:4px;font-size:.78rem}
+.fz-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:6px 0;border-top:1px solid var(--b1);align-items:center}
+.fz-q{font-size:1.1rem;font-weight:800;margin-right:4px}.fz-line.ok .fz-q{color:var(--teal)}.fz-line.chg .fz-q{color:var(--amber)}
+.fz-ctl{display:flex;gap:4px;align-items:center}.fz-ctl .btn{min-width:40px;min-height:40px;font-size:1.05rem}
+.fz-ctl input{width:56px;text-align:center;background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:6px;padding:8px 2px;font-size:.95rem;font-weight:800}
+.fz-wait{font-size:.68rem;color:var(--amber);font-weight:700}.fz-done{font-size:.68rem;color:var(--teal);font-weight:700}
 .ld-bar{position:sticky;bottom:0;background:var(--s1);border-top:1px solid var(--b2);padding:8px;display:flex;gap:8px;align-items:center;justify-content:space-between}
 .ts-add select:first-child{flex:1;min-width:120px}.ts-add input{width:70px}
 .ts-wrap{overflow-x:auto;border:1px solid var(--b2);border-radius:10px;background:var(--s1)}
@@ -914,7 +924,8 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
 <div class="page" id="pg-loaded">
   <div class="orders-head" style="flex-wrap:wrap;gap:6px">
     <div style="font-size:.68rem;font-family:var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase">📦 Loaded - what really went on the trucks</div>
-    <div style="display:flex;gap:6px;align-items:center">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <div class="ld-tabs"><button class="btn btn-sm on" id="ldVmain" onclick="ldView('main')">📦 Orders</button><button class="btn btn-sm" id="ldVfz" onclick="ldView('fz')">❄ Frozen</button></div>
       <select id="ldFam" onchange="ldRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:6px;font-size:.78rem"><option value="all">All</option><option value="fresh">Next Day</option><option value="tender">Tender</option></select>
       <input type="date" id="ldDate" onchange="ldRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:5px;font-size:.78rem">
     </div>
@@ -4406,6 +4417,8 @@ function renderDrvBoard(){
   applyDrvMap(); DRVHIST.build();
   const board=document.getElementById('drvBoard');
   const cols=['', ...drivers];
+  const LT=(window.ldDrvTotals?(()=>{ try{ return window.ldDrvTotals(); }catch(e){ return {drv:{},cust:{},fzl:{}}; } })():{drv:{},cust:{},fzl:{}});
+  const kgT=n=>String(Math.round((Number(n)||0)*10)/10);
   // Unique customers sorted by num
   const custMap=new Map();
   [...orders].sort((a,b)=>(a.num||0)-(b.num||0)).forEach(o=>{
@@ -4441,6 +4454,8 @@ function renderDrvBoard(){
               <div style="flex:1;min-width:0">
                 <div class="card-num">#${info.num}</div>
                 <div class="card-cust">${cust}${_lateCust(cust)}</div>
+                ${LT.cust[cust]&&LT.cust[cust].kg?`<div style="font-size:.66rem;color:var(--muted)">${kgT(LT.cust[cust].kg)} kg${LT.cust[cust].fz?' · ❄ '+kgT(LT.cust[cust].fz):''}</div>`:''}
+                ${(LT.fzl[cust]||[]).map(f=>`<div style="display:flex;align-items:center;gap:2px;margin-top:3px;font-size:.62rem" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()">❄<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.product.replace(/ Frozen| Chicken/gi,''))}</span><button class="btn btn-sm" style="padding:0 6px" onclick="fzBStep('${esc(f.key)}',-1)">−</button><input type="number" inputmode="decimal" value="${kgT(f.n)}" onchange="fzBIn('${esc(f.key)}',this.value)" style="width:38px;text-align:center;background:var(--s2);color:var(--txt);border:1px solid ${Math.abs(f.n-f.o)>.001?'var(--amber)':'var(--b2)'};border-radius:5px;padding:2px;font-size:.72rem"><button class="btn btn-sm" style="padding:0 6px" onclick="fzBStep('${esc(f.key)}',1)">＋</button><span style="color:var(--muted)">${f.ctn>0?'ctn':'kg'}</span></div>`).join('')}
                 ${drv===''?drvHintHtml(cust,drv,true):''}
               </div>
               <button onclick="event.stopPropagation();openOrderMenu('${esc(cust)}','${esc(drv)}')"
@@ -4453,7 +4468,7 @@ function renderDrvBoard(){
         ondragover="event.preventDefault();this.querySelector('.drv-col-body').classList.add('drag-over')"
         ondragleave="this.querySelector('.drv-col-body').classList.remove('drag-over')"
         ondrop="drvDrop(event,'${esc(drv)}')">
-        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}</div>
+        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}${LT.drv[drv]&&LT.drv[drv].kg?`<div style="font-size:.68rem;font-weight:700;opacity:.85;margin-top:2px">${kgT(LT.drv[drv].kg)} kg${LT.drv[drv].fz?'<br>❄ '+kgT(LT.drv[drv].fz)+' kg'+(LT.drv[drv].ctn?' ('+kgT(LT.drv[drv].ctn)+' ctn)':''):''}</div>`:''}</div>
         <div class="drv-col-body" data-drv="${esc(drv)}">${cards||'<div class="drv-drop-hint">drop here</div>'}</div>
       </div>`;
     }).join('')}
@@ -9143,7 +9158,7 @@ function sendDriversWhatsAppFromPage(){
   const LD_DIR='iat_loaded';
   function ldState(){ return window.loadedQ||(window.loadedQ=LS.get('iat_ld',{})||{}); }
   function ldSave(){ const S=ldState(), cut=addDaysTs(hdrDate(),-TS_KEEP); Object.keys(S).forEach(k=>{ if(k<cut) delete S[k]; }); LS.set('iat_ld',S); }
-  function ldEntry(date,make){ const S=ldState(); if(!S[date]&&make) S[date]={at:0,e:{},off:{}}; const x=S[date]; if(x){ x.e=x.e||{}; x.off=x.off||{}; } return x||{e:{},off:{}}; }
+  function ldEntry(date,make){ const S=ldState(); if(!S[date]&&make) S[date]={at:0,e:{},off:{},ok:{},fs:{},cap:{}}; const x=S[date]; if(x){ x.e=x.e||{}; x.off=x.off||{}; x.ok=x.ok||{}; x.fs=x.fs||{}; x.cap=x.cap||{}; } return x||{e:{},off:{},ok:{},fs:{},cap:{}}; }
   const ldKg=(e,ord)=>{
     if(!e) return ord;
     if(e.x) return 0;
@@ -9154,37 +9169,61 @@ function sendDriversWhatsAppFromPage(){
   };
   const ldDetail=(e,l)=>!e||e.x?'':e.m==='ctn'?`${e.n} ctn x ${e.per||10} pcs x ${e.sz} g`:e.m==='pcs'?`${e.n} pcs x ${e.sz} g`:'';
   // every order of the day as one card per WhatsApp order (hand-made rows: per customer)
-  function ldModel(date,fam){
+  // ❄ frozen lines (2026-12-26): decided at loading time, not the night before. They are handled in the ❄ Frozen view, per driver, in cartons.
+  // A frozen line is HELD (not sent) until its driver's truck is sent from that view; ok = ✓ "loaded as ordered" confirmed; fs = truck sent; cap = max kg of the truck.
+  const LD_FZ=p=>/^(whole chicken frozen|breast frozen|frozen shawarma|french fries)$/i.test(String(p||'').trim());
+  const ldCtnKg=l=>{ const p=String(l.product||'').trim().toLowerCase();
+    if(p==='whole chicken frozen') return (Number(l.size)||1100)*10/1000;                       // pieces per carton 10 x piece size
+    if(p==='breast frozen'){ const m=String(l.note||'').match(/\b(12|15)\s*kg/i); return m?+m[1]:12; }
+    return 0; };                                                                                 // no carton size known: counted in kg
+  const ldDK=g=>g.driver||'-';
+  // weight in kg of a loaded/ordered quantity: tender trays = tray size in g (Zaki 400gr -> 0.4 kg), everything else is already kg
+  const ldW=(l,q)=>{ if(l.tender&&l.unit==='tray'){ const m=String(l.product).match(/(\d{3,4})\s*gr/i)||String(l.product).match(/\b(400|450|500)\b/); return q*(m?Number(m[1]):400)/1000; } return q; };
+  // for the drivers board (distribution of orders to drivers): kg per driver and per customer as they stand now (frozen cartons already typed count)
+  window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{},fzl:{}};
+    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
+      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; (R.fzl[g.customer]=R.fzl[g.customer]||[]).push({key:l.key,product:l.product,ctn:l.ctn,n:l.ctn>0?l.load/l.ctn:l.load,o:l.ctn>0?l.qty/l.ctn:l.qty}); } }); });
+    return R; };
+  function ldModel(date,fam,rel){
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
     const add=(r,tender)=>{
       if((r.day||hdrDate())!==date) return;
       if(fam==='fresh'&&tender||fam==='tender'&&!tender) return;
       const msg=r.waId?waMsg(r.waId):(r.twa?waMsg(r.twa):''); if(msg&&bin[msg]) return;
       const cust=String(r.customer||'').replace(/\s+tender$/i,''), gk=msg||('h|'+cust+(tender?'|T':''));
-      if(!groups.has(gk)) groups.set(gk,{gk,msg,customer:cust,tender,num:(tender?'T':'')+String((tender?r.tNum||r.num:r.num)||'').replace(/^T/i,''),lines:[],cnt:{}});
-      const g=groups.get(gk), size=tender?'':String(r.size||''), pk=tsPK(r.product,size);
+      if(!groups.has(gk)) groups.set(gk,{gk,msg,customer:cust,tender,driver:'',num:(tender?'T':'')+String((tender?r.tNum||r.num:r.num)||'').replace(/^T/i,''),lines:[],cnt:{}});
+      const g=groups.get(gk), size=tender?'':String(r.size||''), pk=tsPK(r.product,size); if(!g.driver&&r.driver) g.driver=String(r.driver).trim();
       g.cnt[pk]=(g.cnt[pk]||0)+1;
-      g.lines.push({key:gk+'|'+pk+'|'+g.cnt[pk],product:String(r.product||''),size,qty:Number(r.qty)||0,tender,unit:tender?tsUnit(r.product):'kg'});
+      g.lines.push({key:gk+'|'+pk+'|'+g.cnt[pk],product:String(r.product||''),size,qty:Number(r.qty)||0,tender,unit:tender?tsUnit(r.product):'kg',note:String(r.note||''),fz:!tender&&LD_FZ(r.product)});
     };
     orders.forEach(r=>add(r,!!r.isTender)); tenderOrders.forEach(r=>add(r,true));
     const list=[...groups.values()].sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
-    list.forEach(g=>{ g.off=!!(st.off[g.gk]&&st.off[g.gk].on); g.lines.forEach(l=>{ const e=st.e[l.key]; l.e=e||null; l.load=ldKg(e,l.qty); l.x=!!(e&&e.x); l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; }); g.changed=g.off||g.lines.some(l=>l.changed); });
+    list.forEach(g=>{ g.off=!!(st.off[g.gk]&&st.off[g.gk].on); const fs=(st.fs||{})[ldDK(g)], rel1=rel!=null&&rel===ldDK(g);
+      g.lines.forEach(l=>{ const e=st.e[l.key]; l.e=e||null; l.load=ldKg(e,l.qty); l.x=!!(e&&e.x); l.changed=l.x||Math.abs(l.load-l.qty)>1e-9;
+        l.ctn=l.fz?ldCtnKg(l):0; l.ok=!!((st.ok||{})[l.key]&&st.ok[l.key].on); l.hold=l.fz&&!g.off&&!(fs&&fs.on)&&!rel1; });
+      g.changed=g.off||g.lines.some(l=>l.changed&&!l.hold); });
     return {date,st,list,changed:list.filter(g=>g.changed)};
   }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
-  let ldKeys=[], ldGks=[]; const ldOpen=new Set();
+  let ldKeys=[], ldGks=[]; const ldOpen=new Set(); let ldViewNow='main';
+  window.ldView=v=>{ ldViewNow=v==='fz'?'fz':'main'; ldRender(); };
   window.ldRender=()=>{
     const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=hdrDate();
-    const c=ldCur(), M=ldModel(c.date,c.fam), body=document.getElementById('ldBody'); if(!body) return;
+    const c=ldCur(), M=ldModel(c.date,ldViewNow==='fz'?'all':c.fam), body=document.getElementById('ldBody'); if(!body) return;
     ldKeys=[]; ldGks=[];
+    ['main','fz'].forEach(v=>{ const b=document.getElementById(v==='fz'?'ldVfz':'ldVmain'); if(b) b.classList.toggle('on',v===ldViewNow); });
+    const fe=document.getElementById('ldFam'); if(fe) fe.style.display=ldViewNow==='fz'?'none':'';
+    if(ldViewNow==='fz'){ fzRender(M,body,c); return; }
     const sent=(M.st.sent||{});
     let h=sent.at?`<div style="font-size:.72rem;color:var(--teal);padding:4px 2px">✅ last sent ${new Date(sent.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${sent.sig!==ldSig(M)?' · <b style="color:var(--amber)">changed since</b>':''}</div>`:'';
     if(!M.list.length) h+='<div class="empty"><div class="ei">📦</div><p>No orders for this day.</p></div>';
     if(M.list.length) h+='<div class="ld-line" style="border:0;font-size:.65rem;font-family:var(--mono);color:var(--muted);letter-spacing:.08em;text-transform:uppercase;padding:2px 8px 0"><div>Ordered</div><div>Changes</div></div>';
     M.list.forEach(g=>{
+      const vis=g.lines.filter(l=>!l.fz), nfz=g.lines.length-vis.length;
+      if(!vis.length&&!g.off) return;                      // only frozen lines: they live in the ❄ Frozen view
       const gi=ldGks.push(g.gk)-1;
-      h+=`<div class="ld-card${g.off?' off':''}"><div class="ld-cust"><span>${tsE(g.num)} ${tsE(g.customer)}</span><button class="btn btn-sm${g.off?' btn-teal':''}" onclick="ldOff(${gi})">${g.off?'↩ back':'✕ order not loaded'}</button></div>`;
-      g.lines.forEach(l=>{
+      h+=`<div class="ld-card${g.off?' off':''}"><div class="ld-cust"><span>${tsE(g.num)} ${tsE(g.customer)}${nfz?` <small class="fz-wait" onclick="ldView('fz')">❄ ${nfz} frozen line${nfz>1?'s':''} → Frozen view</small>`:''}</span><button class="btn btn-sm${g.off?' btn-teal':''}" onclick="ldOff(${gi})">${g.off?'↩ back':'✕ order not loaded'}</button></div>`;
+      vis.forEach(l=>{
         const ki=ldKeys.push(l.key)-1, e=l.e||{}, chick=!l.tender&&!!l.size, m=e.m||'kg';
         const szOpts=SIZES.map(s=>`<option value="${s}"${String(e.sz||l.size)===s?' selected':''}>${s} g</option>`).join('');
         let ctl;
@@ -9217,7 +9256,7 @@ function sendDriversWhatsAppFromPage(){
   }
   function ldSumUpd(M){ const s=document.getElementById('ldSum'); if(!s) return; const c=ldCartons(M);
     s.innerHTML=(M.changed.length?`${M.changed.length} orders changed`:'No changes - all as ordered')+(c?`<div style="color:var(--teal);margin-top:2px">📦 ${tsE(c)}</div>`:''); }
-  const ldSig=M=>JSON.stringify(M.changed.map(g=>[g.gk,g.off,g.lines.filter(l=>l.changed).map(l=>[l.key,l.load,l.x])]));
+  const ldSig=M=>JSON.stringify(M.changed.map(g=>[g.gk,g.off,g.lines.filter(l=>l.changed&&!l.hold).map(l=>[l.key,l.load,l.x])]));
   const ldLine=ki=>{ const k=ldKeys[ki], c=ldCur(), M=ldModel(c.date,'all'); for(const g of M.list){ const l=g.lines.find(x=>x.key===k); if(l) return {M,g,l,c}; } return null; };
   // another device's copy (Live): merged per line and per whole order, the newer edit wins, so the supervisor typing and
   // the reviewer ticking at the same time never overwrite each other. Never touches the orders themselves.
@@ -9225,7 +9264,9 @@ function sendDriversWhatsAppFromPage(){
     const S=ldState(); let ch=false, mine=false;
     Object.entries(val||{}).forEach(([d,v])=>{
       if(!v||typeof v!=='object') return;
-      const m=S[d]||(S[d]={at:0,e:{},off:{}}); m.e=m.e||{}; m.off=m.off||{};
+      const m=S[d]||(S[d]={at:0,e:{},off:{},ok:{},fs:{},cap:{}}); m.e=m.e||{}; m.off=m.off||{}; m.ok=m.ok||{}; m.fs=m.fs||{}; m.cap=m.cap||{};
+      ['ok','fs','cap'].forEach(f=>{ Object.entries(v[f]||{}).forEach(([k,x])=>{ if(x&&typeof x==='object'&&(!m[f][k]||(Number(x.t)||0)>(Number(m[f][k].t)||0))){ m[f][k]=x; ch=true; } });
+        if(Object.keys(m[f]).some(k=>!((v[f]||{})[k])||(Number(m[f][k].t)||0)>(Number(((v[f]||{})[k]||{}).t)||0))) mine=true; });
       Object.entries(v.e||{}).forEach(([k,x])=>{ if(!m.e[k]||(Number(x.t)||0)>(Number(m.e[k].t)||0)){ m.e[k]=x; ch=true; } });
       Object.entries(v.off||{}).forEach(([k,x])=>{ if(x&&typeof x==='object'&&(!m.off[k]||(Number(x.t)||0)>(Number(m.off[k].t)||0))){ m.off[k]=x; ch=true; } });
       if((Number((v.sent||{}).at)||0)>(Number((m.sent||{}).at)||0)){ m.sent=v.sent; ch=true; }
@@ -9253,25 +9294,88 @@ function sendDriversWhatsAppFromPage(){
   window.ldReset=ki=>{ const c=ldCur(), k=ldKeys[ki], st=ldEntry(c.date,true); delete st.e[k]; st.at=Date.now(); ldOpen.delete(k); ldSave(); ldRender(); };
   window.ldX=ki=>{ const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'}); e.x=!e.x; e.t=st.at=Date.now(); ldSave(); ldRender(); };
   window.ldOff=gi=>{ const c=ldCur(), gk=ldGks[gi], st=ldEntry(c.date,true); st.off[gk]={on:!(st.off[gk]&&st.off[gk].on),t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
-  window.ldSend=()=>{
-    const c=ldCur(), M=ldModel(c.date,'all');
+  window.ldSend=rel=>{
+    rel=typeof rel==='string'?rel:null;
+    const c=ldCur(), M=ldModel(c.date,'all',rel);
     if(window.IAT_ARCHIVE) return;
+    if(rel!=null&&!M.changed.length&&!((M.st.sent||{}).at)){        // truck loaded exactly as ordered and nothing was ever sent: just mark it sent
+      const st=ldEntry(c.date,true); st.fs[rel]={on:true,t:Date.now(),sig:fzSig(M,rel)}; st.at=Date.now(); ldSave(); toast('✓ Truck loaded as ordered','ok'); ldRender(); return; }
     const clearing=!M.changed.length;                // nothing changed now: only allowed to undo an earlier send (the quotations go back to the ordered quantities)
     if(clearing&&!((M.st.sent||{}).sig&&M.st.sent.sig!==ldSig(M))){ toast('Nothing changed - all as ordered','err'); return; }
-    const txt=clearing?'(no changes - everything as ordered)':M.changed.map(g=>g.off?`✕ ${g.num} ${g.customer}: whole order not loaded`:`${g.num} ${g.customer}\n`+g.lines.filter(l=>l.changed).map(l=>`   ${l.x?'✕ not loaded':tsF(l.qty)+' → '+tsF(l.load)+' '+l.unit+(l.e&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':'')}  ${tsPK(l.product,l.size)}`).join('\n')).join('\n\n');
+    const txt=clearing?'(no changes - everything as ordered)':M.changed.map(g=>g.off?`✕ ${g.num} ${g.customer}: whole order not loaded`:`${g.num} ${g.customer}\n`+g.lines.filter(l=>l.changed&&!l.hold).map(l=>`   ${l.x?'✕ not loaded':tsF(l.qty)+' → '+tsF(l.load)+' '+l.unit+(l.e&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':'')}  ${tsPK(l.product,l.size)}`).join('\n')).join('\n\n');
     confDlg((clearing?`UNDO the earlier send for ${c.date.split('-').reverse().join('/')}?\n\nNothing is changed now, so the quotations go back to the ordered quantities.`:`Send these ${M.changed.length} changes for ${c.date.split('-').reverse().join('/')}?\n\n${txt}\n\nOnly changed orders are sent. A line you put back is returned to the ordered quantity on the quotation. Quotations already confirmed are not changed by this.`),async()=>{
       try{
         const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
         const at=Date.now(), sig=ldSig(M);
         const body={date:c.date,at,device:DEV,sig,orders:M.changed.map(g=>({msg:g.msg,customer:g.customer,num:g.num,family:g.tender?'tender':'fresh',off:g.off,
-          lines:g.lines.filter(l=>l.changed||g.off).map(l=>({product:l.product,size:l.size,ordered:l.qty,loaded:g.off||l.x?0:l.load,unit:l.unit,x:g.off||l.x,note:ldDetail(l.e,l)}))}))};
+          lines:g.lines.filter(l=>(l.changed&&!l.hold)||g.off).map(l=>({product:l.product,size:l.size,ordered:l.qty,loaded:g.off||l.x?0:l.load,unit:l.unit,x:g.off||l.x,note:ldDetail(l.e,l)}))}))};
         const r=await fetch(G+LD_DIR+'/'+c.date+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!r.ok) throw new Error('OneDrive '+r.status);
-        const st=ldEntry(c.date,true); st.sent={at,sig}; ldSave();
-        toast('📤 Sent','ok'); ldRender();
+        const st=ldEntry(c.date,true); st.sent={at,sig}; if(rel!=null) st.fs[rel]={on:true,t:at,sig:fzSig(M,rel)}; st.at=at; ldSave();
+        toast(rel!=null?'📤 Truck sent':'📤 Sent','ok'); ldRender();
       }catch(e){ toast('⚠ Not sent: '+(e.message||e),'err'); }
     });
   };
+
+  // ── ❄ Frozen view: per driver, cartons, ✓ loaded in full or ＋/－, truck total + room left, send one truck at a time ──
+  const fzSig=(M,k)=>JSON.stringify(M.list.filter(g=>ldDK(g)===k).map(g=>[g.gk,g.lines.filter(l=>l.fz&&(l.changed||l.ok)).map(l=>[l.key,l.load,l.x,l.ok])]));
+  let fzDrv=[];
+  const fzCtn=l=>l.ctn>0?l.load/l.ctn:l.load;
+  const fzCap=(st,k,date)=>{ const x=(st.cap||{})[k]; if(x&&x.v!=null) return Number(x.v)||0;
+    const S=ldState(), ds=Object.keys(S).filter(d=>d<date).sort().reverse(); for(const d of ds){ const y=((S[d]||{}).cap||{})[k]; if(y&&y.v!=null) return Number(y.v)||0; } return 0; };
+  function fzRender(M,body,c){
+    const D=new Map();
+    M.list.forEach(g=>{ const k=ldDK(g); if(!D.has(k)) D.set(k,{k,name:g.driver||'No driver yet',groups:[],tot:0,ord:0,fzOrd:0,fzLoad:0,nfz:0,nok:0});
+      const d=D.get(k); d.groups.push(g);
+      g.lines.forEach(l=>{ const q=g.off||l.x?0:ldW(l,l.load); d.tot+=q; d.ord+=ldW(l,l.qty); if(l.fz&&!g.off){ d.fzOrd+=l.qty; d.fzLoad+=q; d.nfz++; if(l.ok||l.changed) d.nok++; } }); });
+    const list=[...D.values()].filter(d=>d.nfz).sort((a,b)=>(a.k==='-')-(b.k==='-')||a.name.localeCompare(b.name));
+    fzDrv=list.map(d=>d.k);
+    let h='';
+    if(!list.length) h='<div class="empty"><div class="ei">❄</div><p>No frozen orders for this day.</p></div>';
+    list.forEach((d,di)=>{
+      const fs=(M.st.fs||{})[d.k], cap=fzCap(M.st,d.k,c.date), room=cap?cap-d.tot:null, sig=fzSig(M,d.k);
+      const sent=fs&&fs.on, since=sent&&fs.sig!==sig;
+      h+=`<div class="fz-drv"><div class="fz-head"><span class="fz-name">🚚 ${tsE(d.name)}</span>
+        <span class="fz-tot">Truck <b>${tsF(d.tot)} kg</b> <span style="opacity:.7">(ordered ${tsF(d.ord)})</span> · ❄ ${tsF(d.fzLoad)} kg${room!=null?` · room left <b class="${room<0?'neg':''}">${tsF(room)} kg</b>`:''}</span></div>
+        <div class="fz-head" style="margin-top:6px"><span class="fz-tot">max <input class="fz-cap" type="number" inputmode="decimal" min="0" value="${cap||''}" placeholder="kg" onchange="fzCapSet(${di},this.value)"> kg · ${d.nok}/${d.nfz} lines done${sent?` · <span class="fz-done">✅ sent ${new Date(fs.t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${since?' · <span style="color:var(--amber)">changed since</span>':''}</span>`:''}</span>
+        <span style="display:flex;gap:6px"><button class="btn btn-sm" onclick="fzOkAll(${di})">✓ all as ordered</button><button class="btn btn-sm btn-teal" onclick="ldSend(fzDrvAt(${di}))">📤 ${sent?'Send again':'Send this truck'}</button></span></div>`;
+      d.groups.forEach(g=>{
+        const fl=g.lines.filter(l=>l.fz); if(!fl.length) return;
+        const waiting=!sent&&fl.some(l=>!l.ok&&!l.changed);
+        h+=`<div class="ld-card${g.off?' off':''}" style="margin:6px 0 0"><div class="ld-cust"><span>${tsE(g.num)} ${tsE(g.customer)}</span>${g.off?'<span class="ld-val x" style="min-height:0;padding:2px 8px;font-size:.7rem">order not loaded</span>':waiting?'<span class="fz-wait">⏳ waiting for loading</span>':'<span class="fz-done">✓</span>'}</div>`;
+        fl.forEach(l=>{
+          const ki=ldKeys.push(l.key)-1, unit=l.ctn>0?'ctn':'kg', oq=l.ctn>0?l.qty/l.ctn:l.qty, lq=fzCtn(l);
+          const cls=l.x?'':l.changed?' chg':l.ok?' ok':'';
+          h+=`<div class="fz-line${cls}"><div class="ld-ord"><span class="fz-q">${tsF(Math.round(oq*10)/10)} ${unit}</span> ${tsE(l.product)}${l.size?' '+tsE(l.size)+' g':''}${l.ctn>0?`<small style="color:var(--muted)"> · ${tsF(l.qty)} kg</small>`:''}${l.changed&&!g.off?`<div style="font-size:.72rem;color:var(--amber);font-weight:700">loaded ${tsF(Math.round(lq*10)/10)} ${unit}${l.ctn>0?' = '+tsF(l.load)+' kg':''}</div>`:''}</div>
+            <div class="fz-ctl">${g.off?'':`<button class="btn btn-sm${l.ok&&!l.changed?' btn-teal':''}" title="loaded in full" onclick="fzOk(${ki})">✓</button><button class="btn btn-sm" onclick="fzStep(${ki},-1)">−</button><input type="number" inputmode="decimal" min="0" step="${l.ctn>0?1:0.5}" value="${tsF(Math.round(lq*10)/10)}" onchange="fzIn(${ki},this.value)"><button class="btn btn-sm" onclick="fzStep(${ki},1)">＋</button>`}</div></div>`;
+        });
+        h+='</div>';
+      });
+      h+='</div>';
+    });
+    body.innerHTML=h; ldSumUpd(M);
+  }
+  window.fzDrvAt=di=>fzDrv[di];
+  const fzFind=key=>{ const M=ldModel(hdrDate(),'all'); for(const g of M.list){ const l=g.lines.find(x=>x.key===key); if(l) return l; } return null; };
+  window.fzBStep=(key,d)=>{ const l=fzFind(key); if(!l) return; const cur=l.ctn>0?Math.round(l.load/l.ctn):l.load; fzPutL(l,hdrDate(),Math.max(0,cur+d),false); };
+  window.fzBIn=(key,v)=>{ const l=fzFind(key), n=Number(v); if(!l||!isFinite(n)||v==='') return; fzPutL(l,hdrDate(),n,false); };
+  function fzPut(ki,n){ const r=ldLine(ki); if(r) fzPutL(r.l,r.c.date,n,true); }
+  // noOk: typed on the drivers board while distributing, so the line stays "waiting for loading" until someone confirms it at the loading
+  function fzPutL(l,date,n,withOk){ const st=ldEntry(date,true), key=l.key, e=st.e[key]||(st.e[key]={});
+    n=Math.max(0,Math.round(n*100)/100); delete e.x; e.t=st.at=Date.now();
+    if(l.ctn>0&&/^whole chicken frozen$/i.test(l.product)){ e.m='ctn'; e.sz=String(l.size||'1100'); e.per=10; e.n=n; delete e.q; }
+    else if(l.ctn>0){ e.m='kg'; e.q=Math.round(n*l.ctn*1000)/1000; delete e.n; }
+    else { e.m='kg'; e.q=n; delete e.n; }
+    if(withOk) st.ok[key]={on:true,t:e.t}; ldSave(); if(withOk) ldRender(); else { try{ if(drvBoardView) renderDrvBoard(); }catch(x){} } }
+  window.fzStep=(ki,d)=>{ const r=ldLine(ki); if(!r) return; const l=r.l, cur=l.ctn>0?Math.round(l.load/l.ctn*100)/100:l.load; fzPut(ki,Math.max(0,Math.round(cur)+d)); };
+  window.fzIn=(ki,v)=>{ const n=Number(v); if(!isFinite(n)||v==='') return; fzPut(ki,n); };
+  window.fzOk=ki=>{ const r=ldLine(ki); if(!r) return; const l=r.l, st=ldEntry(r.c.date,true), key=l.key, o=st.ok[key];
+    if(l.changed){ const t=Date.now(); st.e[key]={m:'kg',q:l.qty,t}; st.ok[key]={on:true,t}; }          // ✓ on a changed line = back to loaded in full
+    else st.ok[key]={on:!(o&&o.on),t:Date.now()};
+    st.at=Date.now(); ldSave(); ldRender(); };
+  window.fzOkAll=di=>{ const c=ldCur(), k=fzDrv[di], M=ldModel(c.date,'all'), st=ldEntry(c.date,true), t=Date.now();
+    M.list.filter(g=>ldDK(g)===k&&!g.off).forEach(g=>g.lines.filter(l=>l.fz&&!l.changed).forEach(l=>{ st.ok[l.key]={on:true,t}; })); st.at=t; ldSave(); ldRender(); };
+  window.fzCapSet=(di,v)=>{ const c=ldCur(), k=fzDrv[di], st=ldEntry(c.date,true), n=Number(v); st.cap[k]={v:isFinite(n)&&n>0?n:0,t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
   setTimeout(()=>tsRead(true),4000); setInterval(()=>tsRead(false),30000);
   setTimeout(tsBadge,1600);
 
