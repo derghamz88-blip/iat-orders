@@ -4468,7 +4468,7 @@ function renderDrvBoard(){
         ondragover="event.preventDefault();this.querySelector('.drv-col-body').classList.add('drag-over')"
         ondragleave="this.querySelector('.drv-col-body').classList.remove('drag-over')"
         ondrop="drvDrop(event,'${esc(drv)}')">
-        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}${LT.drv[drv]&&LT.drv[drv].kg?`<div style="font-size:.68rem;font-weight:700;opacity:.85;margin-top:2px">${kgT(LT.drv[drv].kg)} kg${LT.drv[drv].fz?'<br>❄ '+kgT(LT.drv[drv].fz)+' kg'+(LT.drv[drv].ctn?' ('+kgT(LT.drv[drv].ctn)+' ctn)':''):''}</div>`:''}</div>
+        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}${LT.drv[drv]&&LT.drv[drv].kg?`<div style="font-size:.68rem;font-weight:700;opacity:.85;margin-top:2px">${LT.drv[drv].n} order${LT.drv[drv].n===1?'':'s'} · ${kgT(LT.drv[drv].kg)} kg${LT.drv[drv].fz?'<br>❄ '+kgT(LT.drv[drv].fz)+' kg'+(LT.drv[drv].ctn?' ('+kgT(LT.drv[drv].ctn)+' ctn)':''):''}</div>`:''}</div>
         <div class="drv-col-body" data-drv="${esc(drv)}">${cards||'<div class="drv-drop-hint">drop here</div>'}</div>
       </div>`;
     }).join('')}
@@ -4751,7 +4751,7 @@ function renderDriversPage(){
   }
   let LT0={drv:{},cust:{},fzl:{}}; try{ if(window.ldDrvTotals) LT0=window.ldDrvTotals(); }catch(e){}
   const kg0=n=>String(Math.round((Number(n)||0)*10)/10);
-  const chips=['',...drivers].filter(d=>LT0.drv[d]&&LT0.drv[d].kg).map(d=>`<span style="background:var(--s3);border:1px solid var(--b2);border-radius:8px;padding:4px 8px;font-size:.72rem;font-weight:700;white-space:nowrap">${d?'🚗 '+d:'❓ No driver'} <b>${kg0(LT0.drv[d].kg)} kg</b>${LT0.drv[d].fz?' · ❄ '+kg0(LT0.drv[d].fz)+(LT0.drv[d].ctn?' ('+kg0(LT0.drv[d].ctn)+' ctn)':''):''}</span>`).join('');
+  const chips=['',...drivers].filter(d=>LT0.drv[d]&&LT0.drv[d].kg).map(d=>`<span style="background:var(--s3);border:1px solid var(--b2);border-radius:8px;padding:4px 8px;font-size:.72rem;font-weight:700;white-space:nowrap">${d?'🚗 '+d:'❓ No driver'} · ${LT0.drv[d].n} order${LT0.drv[d].n===1?'':'s'} · <b>${kg0(LT0.drv[d].kg)} kg</b>${LT0.drv[d].fz?' · ❄ '+kg0(LT0.drv[d].fz)+(LT0.drv[d].ctn?' ('+kg0(LT0.drv[d].ctn)+' ctn)':''):''}</span>`).join('');
   el.innerHTML=(chips?`<div style="display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 6px">${chips}</div>`:'')+groups.map(g=>`
     <div style="background:var(--s2);border:1.5px solid var(--b1);border-radius:var(--r);padding:10px 13px;display:flex;align-items:center;gap:10px">
       <span style="font-family:var(--mono);font-size:.75rem;color:var(--amber);min-width:28px;text-align:center;font-weight:800">${g.num||'—'}</span>
@@ -9184,8 +9184,10 @@ function sendDriversWhatsAppFromPage(){
   const ldW=(l,q)=>{ if(l.tender&&l.unit==='tray'){ const m=String(l.product).match(/(\d{3,4})\s*gr/i)||String(l.product).match(/\b(400|450|500)\b/); return q*(m?Number(m[1]):400)/1000; } return q; };
   // for the drivers board (distribution of orders to drivers): kg per driver and per customer as they stand now (frozen cartons already typed count)
   window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{},fzl:{}};
-    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
+    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0,n:0,u:new Set()}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
+      d.u.add(g.customer);
       g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; (R.fzl[g.customer]=R.fzl[g.customer]||[]).push({key:l.key,product:l.product,ctn:l.ctn,n:l.ctn>0?l.load/l.ctn:l.load,o:l.ctn>0?l.qty/l.ctn:l.qty}); } }); });
+    Object.values(R.drv).forEach(d=>{ d.n=d.u.size; delete d.u; });
     return R; };
   function ldModel(date,fam,rel){
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
