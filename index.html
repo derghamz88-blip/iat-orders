@@ -566,6 +566,11 @@ nav{background:var(--s1);border-bottom:1px solid var(--b1);padding:0 8px;display
 .cb2{background:var(--s2);border:1px solid var(--b2);border-radius:var(--r2);padding:20px;max-width:280px;width:90%;text-align:center;}
 .cb2 p{font-size:.85rem;margin-bottom:13px;line-height:1.5;}
 .cb2 .rg{justify-content:center;}
+.cb2{max-height:88vh;display:flex;flex-direction:column;}
+.cb2 p{min-height:0;}
+.cb2.long{max-width:440px;width:94%;}
+.cb2.long p{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;white-space:pre-wrap;text-align:left;font-size:.78rem;line-height:1.45;flex:1 1 auto;}
+.cb2.long .rg{flex:0 0 auto;padding-top:4px;}
 
 /* ══ 🖥 LAPTOP LAYOUT: wide screens only (body.desk, set by width >= 1100px). Phones never get this. ══ */
 body.desk nav>div:first-child>div:has(.ntab){flex:1 1 0!important;min-width:0!important;}
@@ -7620,7 +7625,7 @@ let _tt;
 function toast(msg,type=''){const el=document.getElementById('toast');el.textContent=msg;el.className='toast on'+(type?' '+type:'');clearTimeout(_tt);_tt=setTimeout(()=>el.classList.remove('on'),2500);}
 let _confNo=null;            // optional "Cancel" callback of the open dialog
 function confDlg(msg,cb,onNo){const prev=_confNo;_confNo=null;if(prev)try{prev();}catch(e){}
-  _confNo=onNo||null;document.getElementById('confMsg').textContent=msg;document.getElementById('confOv').classList.add('on');document.getElementById('confYes').onclick=()=>{_confNo=null;closeConf();cb();};}
+  _confNo=onNo||null;document.getElementById('confMsg').textContent=msg;{const m=document.getElementById('confMsg');m.scrollTop=0;m.parentNode.classList.toggle('long',String(msg).length>240||String(msg).split('\n').length>8);}document.getElementById('confOv').classList.add('on');document.getElementById('confYes').onclick=()=>{_confNo=null;closeConf();cb();};}
 function closeConf(){document.getElementById('confOv').classList.remove('on');const f=_confNo;_confNo=null;if(f)try{f();}catch(e){}}
 
 // ══ DRIVER ASSIGNMENT FROM TEXT ══

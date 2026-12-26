@@ -55,6 +55,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-26: Confirm box (`confDlg`) with a long text (Loaded "Review & send" with many orders, Send this truck) now scrolls inside the box, left-aligned with line breaks, and its buttons stay on screen (it was taller than a phone and could not be sent).
 - 2026-12-26: Drivers page, List view: a strip with each driver's orders and kg (and ❄ kg / cartons) on top and kg on every customer row; the Board header also shows the number of orders.
 - 2026-12-26: Frozen-only order of a customer can go to another driver on its own (card "<customer> ❄", ❄ line in the drivers message); needs the laptop's `iat_quote_units.json`.
 - 2026-12-26: Drivers board: each driver column and customer card shows its kg (and frozen kg / cartons) as they stand; Loaded starts from them.
