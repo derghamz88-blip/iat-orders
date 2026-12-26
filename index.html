@@ -4417,6 +4417,8 @@ function renderDrvBoard(){
   applyDrvMap(); DRVHIST.build();
   const board=document.getElementById('drvBoard');
   const cols=['', ...drivers];
+  const LT=(window.ldDrvTotals?(()=>{ try{ return window.ldDrvTotals(); }catch(e){ return {drv:{},cust:{}}; } })():{drv:{},cust:{}});
+  const kgT=n=>String(Math.round((Number(n)||0)*10)/10);
   // Unique customers sorted by num
   const custMap=new Map();
   [...orders].sort((a,b)=>(a.num||0)-(b.num||0)).forEach(o=>{
@@ -4452,6 +4454,7 @@ function renderDrvBoard(){
               <div style="flex:1;min-width:0">
                 <div class="card-num">#${info.num}</div>
                 <div class="card-cust">${cust}${_lateCust(cust)}</div>
+                ${LT.cust[cust]&&LT.cust[cust].kg?`<div style="font-size:.66rem;color:var(--muted)">${kgT(LT.cust[cust].kg)} kg${LT.cust[cust].fz?' · ❄ '+kgT(LT.cust[cust].fz):''}</div>`:''}
                 ${drv===''?drvHintHtml(cust,drv,true):''}
               </div>
               <button onclick="event.stopPropagation();openOrderMenu('${esc(cust)}','${esc(drv)}')"
@@ -4464,7 +4467,7 @@ function renderDrvBoard(){
         ondragover="event.preventDefault();this.querySelector('.drv-col-body').classList.add('drag-over')"
         ondragleave="this.querySelector('.drv-col-body').classList.remove('drag-over')"
         ondrop="drvDrop(event,'${esc(drv)}')">
-        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}</div>
+        <div class="drv-col-head${isUnassigned?' unassigned':''}">${drv||'❓ Unassigned'}${LT.drv[drv]&&LT.drv[drv].kg?`<div style="font-size:.68rem;font-weight:700;opacity:.85;margin-top:2px">${kgT(LT.drv[drv].kg)} kg${LT.drv[drv].fz?'<br>❄ '+kgT(LT.drv[drv].fz)+' kg'+(LT.drv[drv].ctn?' ('+kgT(LT.drv[drv].ctn)+' ctn)':''):''}</div>`:''}</div>
         <div class="drv-col-body" data-drv="${esc(drv)}">${cards||'<div class="drv-drop-hint">drop here</div>'}</div>
       </div>`;
     }).join('')}
@@ -9173,6 +9176,13 @@ function sendDriversWhatsAppFromPage(){
     if(p==='breast frozen'){ const m=String(l.note||'').match(/\b(12|15)\s*kg/i); return m?+m[1]:12; }
     return 0; };                                                                                 // no carton size known: counted in kg
   const ldDK=g=>g.driver||'-';
+  // weight in kg of a loaded/ordered quantity: tender trays = tray size in g (Zaki 400gr -> 0.4 kg), everything else is already kg
+  const ldW=(l,q)=>{ if(l.tender&&l.unit==='tray'){ const m=String(l.product).match(/(\d{3,4})\s*gr/i)||String(l.product).match(/\b(400|450|500)\b/); return q*(m?Number(m[1]):400)/1000; } return q; };
+  // for the drivers board (distribution of orders to drivers): kg per driver and per customer as they stand now (frozen cartons already typed count)
+  window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{}};
+    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
+      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; } }); });
+    return R; };
   function ldModel(date,fam,rel){
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
     const add=(r,tender)=>{
@@ -9316,7 +9326,7 @@ function sendDriversWhatsAppFromPage(){
     const D=new Map();
     M.list.forEach(g=>{ const k=ldDK(g); if(!D.has(k)) D.set(k,{k,name:g.driver||'No driver yet',groups:[],tot:0,ord:0,fzOrd:0,fzLoad:0,nfz:0,nok:0});
       const d=D.get(k); d.groups.push(g);
-      g.lines.forEach(l=>{ const q=g.off||l.x?0:l.load; d.tot+=q; d.ord+=l.qty; if(l.fz&&!g.off){ d.fzOrd+=l.qty; d.fzLoad+=q; d.nfz++; if(l.ok||l.changed) d.nok++; } }); });
+      g.lines.forEach(l=>{ const q=g.off||l.x?0:ldW(l,l.load); d.tot+=q; d.ord+=ldW(l,l.qty); if(l.fz&&!g.off){ d.fzOrd+=l.qty; d.fzLoad+=q; d.nfz++; if(l.ok||l.changed) d.nok++; } }); });
     const list=[...D.values()].filter(d=>d.nfz).sort((a,b)=>(a.k==='-')-(b.k==='-')||a.name.localeCompare(b.name));
     fzDrv=list.map(d=>d.k);
     let h='';
