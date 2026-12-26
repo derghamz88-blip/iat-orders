@@ -1615,7 +1615,7 @@ function _lateMark(rows){
   const tip='Came at '+t+', after the drivers plan'+(r.lateDrv?' - '+(r.lateWhy==='reply'?'driver from your WhatsApp reply':r.lateWhy==='same'?'same driver as his other order today':'his usual driver')+': '+r.lateDrv:'');
   return ' <span title="'+esc2(tip)+'" style="background:#dc2626;color:#fff;border-radius:3px;padding:0 4px;font-size:.62rem;font-weight:800;white-space:nowrap">⏰ LATE'+(r.lateDrv&&!r.driver?' · 💡 '+esc2(r.lateDrv):'')+'</span>';
 }
-function _lateCust(cust){ return _lateMark(orders.filter(o=>o.customer===cust)); }
+function _lateCust(cust){ return _lateMark(orders.filter(o=>drvKey(o)===cust)); }
 function _newMark(c){
   const ix = _odooIndex(); if (!ix || !c) return '';
   const b = String(c).replace(/\s+tender$/i, '');
@@ -4238,6 +4238,15 @@ function drvMapMerge(x,y){
   }));
   return _drvMapPrune(out);
 }
+// ❄ A customer's FROZEN-ONLY order that became its own quotation (iat_quote_units.json, written by the laptop app) moves between
+// drivers on its own: its board / drivers-message key is "<customer> ❄". Everything else stays one driver per customer.
+window.DRVZ=window.DRVZ||new Set();
+function _drvZBuild(j){ const z=new Set(); try{ Object.values((j&&j.days)||{}).forEach(arr=>(arr||[]).forEach(c=>(c.msgs||[]).forEach((ms,i)=>{ if((c.frozen||[])[i]) (ms||[]).forEach(x=>z.add(String(x))); }))); }catch(e){} return z; }
+try{ window.DRVZ=_drvZBuild(JSON.parse(localStorage.getItem('iat_quote_units')||'null')); }catch(e){}
+function drvKey(o){ if(!o||!o.customer) return ''; if(o.isTender||!o.waId||!window.DRVZ.size) return o.customer;
+  const p=String(o.waId).split('|').filter(Boolean); while(p.length>1&&/^re\d*$/.test(p[p.length-1])) p.pop();
+  return window.DRVZ.has(p[p.length-1])?o.customer+' ❄':o.customer; }
+const _drvBase=c=>String(c||'').replace(/\s*❄$/,'');
 // put the saved assignments on the orders of the current day (this device only, never sent by itself)
 function applyDrvMap(){
   try{
@@ -4245,12 +4254,12 @@ function applyDrvMap(){
     if(!LS.get('iat_drvmap_seeded',false)){         // first run: keep the drivers already on the orders
       LS.set('iat_drvmap_seeded',true);
       const day=_drvDay(), d=m[day]||(m[day]={}); let add=false;
-      orders.forEach(o=>{ if(o&&o.customer&&o.driver&&!d[o.customer]){ d[o.customer]={d:o.driver,t:1}; add=true; } });
+      orders.forEach(o=>{ const k=drvKey(o); if(o&&k&&o.driver&&!d[k]){ d[k]={d:o.driver,t:1}; add=true; } });
       if(add) LS.set(DRVMAP_KEY,_drvMapPrune(m));
     }
     const day=m[_drvDay()]; if(!day) return false;
     let ch=false;
-    orders.forEach(o=>{ if(!o||!o.customer) return; const e=day[o.customer]; if(e&&(o.driver||'')!==(e.d||'')){ o.driver=e.d||''; ch=true; } });
+    orders.forEach(o=>{ if(!o||!o.customer) return; const e=day[drvKey(o)]; if(e&&(o.driver||'')!==(e.d||'')){ o.driver=e.d||''; ch=true; } });
     if(ch) _lsQuiet('iat_orders',orders);
     return ch;
   }catch(e){ console.warn('applyDrvMap',e); return false; }
@@ -4262,7 +4271,7 @@ function setCustDriver(cust,drv){
   const m=_drvMapGet(), day=_drvDay(), d=m[day]||(m[day]={});
   d[cust]={d:drv,t:Date.now()};
   LS.set(DRVMAP_KEY,_drvMapPrune(m));               // shared in Live (only this small list)
-  orders.forEach(o=>{ if(o.customer===cust) o.driver=drv; });
+  orders.forEach(o=>{ if(drvKey(o)===cust) o.driver=drv; });
   _lsQuiet('iat_orders',orders);                   // the orders list itself is NOT sent: it can't replace a new order
 }
 // a map that came from another device: merge, never replace
@@ -4314,7 +4323,7 @@ const DRVHIST={
     const list=Object.entries(cnt).filter(([d])=>drivers.includes(d)).map(([d,n])=>({d,n})).sort((a,b)=>b.n-a.n);
     return {tot,list};
   },
-  top(cust){ const s=this.stats(cust); return s.list.length?{d:s.list[0].d,n:s.list[0].n,tot:s.tot}:null; },
+  top(cust){ cust=_drvBase(cust); const s=this.stats(cust); return s.list.length?{d:s.list[0].d,n:s.list[0].n,tot:s.tot}:null; },
   async build(force){
     if(this.busy||window.IAT_ARCHIVE) return;
     const h=this.get(), today=todayStr();
@@ -4422,7 +4431,7 @@ function renderDrvBoard(){
   // Unique customers sorted by num
   const custMap=new Map();
   [...orders].sort((a,b)=>(a.num||0)-(b.num||0)).forEach(o=>{
-    if(!custMap.has(o.customer))custMap.set(o.customer,{num:o.num||'',driver:o.driver||''});
+    const k=drvKey(o); if(!custMap.has(k))custMap.set(k,{num:o.num||'',driver:o.driver||''});
   });
   // رتّب الأوردرات جوّا كل سائق حسب الترتيب الموحّد المحفوظ
   const savedWA=LS.get('iat_waorder',null);
@@ -4657,11 +4666,11 @@ function syncWAFromOrders(){
     if(!o.customer) return;
     const drv=o.driver||'';
     const displayNum = o.isTender ? `T${o.tNum||o.num||''}` : (o.num||'');
-    const key=`${drv}__${displayNum}__${o.customer}`;
+    const ck=drvKey(o), key=`${drv}__${displayNum}__${ck}`;
     if(seen.has(key)) return;
     seen.add(key);
     if(!fresh.has(drv)) fresh.set(drv,[]);
-    fresh.get(drv).push({num:displayNum, customer:o.customer});
+    fresh.get(drv).push({num:displayNum, customer:ck});
   });
   // طبّق الترتيب المحفوظ لكل سائق
   fresh.forEach((items,drv)=>{
@@ -4728,7 +4737,7 @@ function renderDriversPage(){
     const dk=o.date||'—';
     if(!dateMap.has(dk))dateMap.set(dk,new Map());
     const cm=dateMap.get(dk);
-    if(!cm.has(o.customer))cm.set(o.customer,{num:o.num,idx:i,driver:o.driver||''});
+    const k=drvKey(o); if(!cm.has(k))cm.set(k,{num:o.num,idx:i,driver:o.driver||''});
   });
   const el=document.getElementById('drvList');
   if(!orders.length){el.innerHTML='<div class="empty"><div class="ei">🚗</div><p>No orders yet.</p></div>';return;}
@@ -4769,11 +4778,11 @@ function sendDriversWhatsApp(){
     .forEach(o=>{
       if(!o.driver||!o.customer) return;
       const displayNum=o.isTender?`T${o.tNum||o.num||''}`:(o.num||'');
-      const key=`${o.driver}_${displayNum}_${o.customer}`;
+      const key=`${o.driver}_${displayNum}_${drvKey(o)}`;
       if(seen.has(key)) return;
       seen.add(key);
       if(!byDriver.has(o.driver)) byDriver.set(o.driver,[]);
-      byDriver.get(o.driver).push({num:displayNum,customer:o.customer});
+      byDriver.get(o.driver).push({num:displayNum,customer:drvKey(o)});
     });
 
   if(!byDriver.size){toast('No drivers assigned yet','err');return;}
@@ -9009,6 +9018,16 @@ function sendDriversWhatsAppFromPage(){
     const sig=JSON.stringify([date,drv,lines]);
     return {date,drv,st,ords,live,extra,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
   }
+  // iat_quote_units.json (laptop app): which messages of a customer became SEPARATE quotations, and which of them are frozen-only
+  let quAt=0;
+  async function quRead(force){
+    if(!force&&Date.now()-quAt<60000) return; quAt=Date.now();
+    try{ const t=await tok(); if(!t) return; const j=await readJSON('iat_quote_units.json',t); if(!j||typeof j!=='object') return;
+      const z=_drvZBuild(j), same=z.size===window.DRVZ.size&&[...z].every(x=>window.DRVZ.has(x));
+      try{ localStorage.setItem('iat_quote_units',JSON.stringify(j)); }catch(e){}
+      if(!same){ window.DRVZ=z; try{ applyDrvMap(); }catch(e){} const pg=(document.querySelector('.page.on')||{}).id; try{ if(pg==='pg-drivers') drvRerender(); }catch(e){} } }
+    catch(e){ console.warn('quote units',e); }
+  }
   async function tsRead(force){
     if(tsBusy||(!force&&Date.now()-tsFileAt<25000)) return; tsBusy=true;
     try{ const t=await tok(); if(!t) return; const j=await readJSON(TS_FILE,t); tsFileAt=Date.now();
@@ -9181,8 +9200,8 @@ function sendDriversWhatsAppFromPage(){
   const ldW=(l,q)=>{ if(l.tender&&l.unit==='tray'){ const m=String(l.product).match(/(\d{3,4})\s*gr/i)||String(l.product).match(/\b(400|450|500)\b/); return q*(m?Number(m[1]):400)/1000; } return q; };
   // for the drivers board (distribution of orders to drivers): kg per driver and per customer as they stand now (frozen cartons already typed count)
   window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{},fzl:{}};
-    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
-      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; (R.fzl[g.customer]=R.fzl[g.customer]||[]).push({key:l.key,product:l.product,ctn:l.ctn,n:l.ctn>0?l.load/l.ctn:l.load,o:l.ctn>0?l.qty/l.ctn:l.qty}); } }); });
+    M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.unit]||(R.cust[g.unit]={kg:0,fz:0});
+      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; (R.fzl[g.unit]=R.fzl[g.unit]||[]).push({key:l.key,product:l.product,ctn:l.ctn,n:l.ctn>0?l.load/l.ctn:l.load,o:l.ctn>0?l.qty/l.ctn:l.qty}); } }); });
     return R; };
   function ldModel(date,fam,rel){
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
@@ -9191,14 +9210,14 @@ function sendDriversWhatsAppFromPage(){
       if(fam==='fresh'&&tender||fam==='tender'&&!tender) return;
       const msg=r.waId?waMsg(r.waId):(r.twa?waMsg(r.twa):''); if(msg&&bin[msg]) return;
       const cust=String(r.customer||'').replace(/\s+tender$/i,''), gk=msg||('h|'+cust+(tender?'|T':''));
-      if(!groups.has(gk)) groups.set(gk,{gk,msg,customer:cust,tender,driver:'',num:(tender?'T':'')+String((tender?r.tNum||r.num:r.num)||'').replace(/^T/i,''),lines:[],cnt:{}});
+      if(!groups.has(gk)) groups.set(gk,{gk,msg,customer:cust,tender,driver:'',unit:'',num:(tender?'T':'')+String((tender?r.tNum||r.num:r.num)||'').replace(/^T/i,''),lines:[],cnt:{}});
       const g=groups.get(gk), size=tender?'':String(r.size||''), pk=tsPK(r.product,size); if(!g.driver&&r.driver) g.driver=String(r.driver).trim();
       g.cnt[pk]=(g.cnt[pk]||0)+1;
       g.lines.push({key:gk+'|'+pk+'|'+g.cnt[pk],product:String(r.product||''),size,qty:Number(r.qty)||0,tender,unit:tender?tsUnit(r.product):'kg',note:String(r.note||''),fz:!tender&&LD_FZ(r.product)});
     };
     orders.forEach(r=>add(r,!!r.isTender)); tenderOrders.forEach(r=>add(r,true));
     const list=[...groups.values()].sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
-    list.forEach(g=>{ g.off=!!(st.off[g.gk]&&st.off[g.gk].on); const fs=(st.fs||{})[ldDK(g)], rel1=rel!=null&&rel===ldDK(g);
+    list.forEach(g=>{ g.unit=(!g.tender&&g.msg&&window.DRVZ.has(g.msg))?g.customer+' ❄':g.customer; g.off=!!(st.off[g.gk]&&st.off[g.gk].on); const fs=(st.fs||{})[ldDK(g)], rel1=rel!=null&&rel===ldDK(g);
       g.lines.forEach(l=>{ const e=st.e[l.key]; l.e=e||null; l.load=ldKg(e,l.qty); l.x=!!(e&&e.x); l.changed=l.x||Math.abs(l.load-l.qty)>1e-9;
         l.ctn=l.fz?ldCtnKg(l):0; l.ok=!!((st.ok||{})[l.key]&&st.ok[l.key].on); l.hold=l.fz&&!g.off&&!(fs&&fs.on)&&!rel1; });
       g.changed=g.off||g.lines.some(l=>l.changed&&!l.hold); });
@@ -9377,6 +9396,7 @@ function sendDriversWhatsAppFromPage(){
     M.list.filter(g=>ldDK(g)===k&&!g.off).forEach(g=>g.lines.filter(l=>l.fz&&!l.changed).forEach(l=>{ st.ok[l.key]={on:true,t}; })); st.at=t; ldSave(); ldRender(); };
   window.fzCapSet=(di,v)=>{ const c=ldCur(), k=fzDrv[di], st=ldEntry(c.date,true), n=Number(v); st.cap[k]={v:isFinite(n)&&n>0?n:0,t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
   setTimeout(()=>tsRead(true),4000); setInterval(()=>tsRead(false),30000);
+  setTimeout(()=>quRead(true),6000); setInterval(()=>quRead(false),60000);
   setTimeout(tsBadge,1600);
 
   // ── TENDER: same logic as the app's tender AI import, without the popup/textarea ──
