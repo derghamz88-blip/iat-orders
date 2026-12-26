@@ -4417,7 +4417,7 @@ function renderDrvBoard(){
   applyDrvMap(); DRVHIST.build();
   const board=document.getElementById('drvBoard');
   const cols=['', ...drivers];
-  const LT=(window.ldDrvTotals?(()=>{ try{ return window.ldDrvTotals(); }catch(e){ return {drv:{},cust:{}}; } })():{drv:{},cust:{}});
+  const LT=(window.ldDrvTotals?(()=>{ try{ return window.ldDrvTotals(); }catch(e){ return {drv:{},cust:{},fzl:{}}; } })():{drv:{},cust:{},fzl:{}});
   const kgT=n=>String(Math.round((Number(n)||0)*10)/10);
   // Unique customers sorted by num
   const custMap=new Map();
@@ -4455,6 +4455,7 @@ function renderDrvBoard(){
                 <div class="card-num">#${info.num}</div>
                 <div class="card-cust">${cust}${_lateCust(cust)}</div>
                 ${LT.cust[cust]&&LT.cust[cust].kg?`<div style="font-size:.66rem;color:var(--muted)">${kgT(LT.cust[cust].kg)} kg${LT.cust[cust].fz?' · ❄ '+kgT(LT.cust[cust].fz):''}</div>`:''}
+                ${(LT.fzl[cust]||[]).map(f=>`<div style="display:flex;align-items:center;gap:2px;margin-top:3px;font-size:.62rem" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()">❄<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.product.replace(/ Frozen| Chicken/gi,''))}</span><button class="btn btn-sm" style="padding:0 6px" onclick="fzBStep('${esc(f.key)}',-1)">−</button><input type="number" inputmode="decimal" value="${kgT(f.n)}" onchange="fzBIn('${esc(f.key)}',this.value)" style="width:38px;text-align:center;background:var(--s2);color:var(--txt);border:1px solid ${Math.abs(f.n-f.o)>.001?'var(--amber)':'var(--b2)'};border-radius:5px;padding:2px;font-size:.72rem"><button class="btn btn-sm" style="padding:0 6px" onclick="fzBStep('${esc(f.key)}',1)">＋</button><span style="color:var(--muted)">${f.ctn>0?'ctn':'kg'}</span></div>`).join('')}
                 ${drv===''?drvHintHtml(cust,drv,true):''}
               </div>
               <button onclick="event.stopPropagation();openOrderMenu('${esc(cust)}','${esc(drv)}')"
@@ -9179,9 +9180,9 @@ function sendDriversWhatsAppFromPage(){
   // weight in kg of a loaded/ordered quantity: tender trays = tray size in g (Zaki 400gr -> 0.4 kg), everything else is already kg
   const ldW=(l,q)=>{ if(l.tender&&l.unit==='tray'){ const m=String(l.product).match(/(\d{3,4})\s*gr/i)||String(l.product).match(/\b(400|450|500)\b/); return q*(m?Number(m[1]):400)/1000; } return q; };
   // for the drivers board (distribution of orders to drivers): kg per driver and per customer as they stand now (frozen cartons already typed count)
-  window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{}};
+  window.ldDrvTotals=()=>{ const M=ldModel(hdrDate(),'all'), R={drv:{},cust:{},fzl:{}};
     M.list.forEach(g=>{ if(g.off) return; const d=R.drv[g.driver||'']||(R.drv[g.driver||'']={kg:0,fz:0,ctn:0}), cu=R.cust[g.customer]||(R.cust[g.customer]={kg:0,fz:0});
-      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; } }); });
+      g.lines.forEach(l=>{ if(l.x) return; const w=ldW(l,l.load); d.kg+=w; cu.kg+=w; if(l.fz){ d.fz+=w; cu.fz+=w; if(l.ctn>0) d.ctn+=l.load/l.ctn; (R.fzl[g.customer]=R.fzl[g.customer]||[]).push({key:l.key,product:l.product,ctn:l.ctn,n:l.ctn>0?l.load/l.ctn:l.load,o:l.ctn>0?l.qty/l.ctn:l.qty}); } }); });
     return R; };
   function ldModel(date,fam,rel){
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
@@ -9355,12 +9356,17 @@ function sendDriversWhatsAppFromPage(){
     body.innerHTML=h; ldSumUpd(M);
   }
   window.fzDrvAt=di=>fzDrv[di];
-  function fzPut(ki,n){ const r=ldLine(ki); if(!r) return; const l=r.l, c=r.c, st=ldEntry(c.date,true), key=l.key, e=st.e[key]||(st.e[key]={});
+  const fzFind=key=>{ const M=ldModel(hdrDate(),'all'); for(const g of M.list){ const l=g.lines.find(x=>x.key===key); if(l) return l; } return null; };
+  window.fzBStep=(key,d)=>{ const l=fzFind(key); if(!l) return; const cur=l.ctn>0?Math.round(l.load/l.ctn):l.load; fzPutL(l,hdrDate(),Math.max(0,cur+d),false); };
+  window.fzBIn=(key,v)=>{ const l=fzFind(key), n=Number(v); if(!l||!isFinite(n)||v==='') return; fzPutL(l,hdrDate(),n,false); };
+  function fzPut(ki,n){ const r=ldLine(ki); if(r) fzPutL(r.l,r.c.date,n,true); }
+  // noOk: typed on the drivers board while distributing, so the line stays "waiting for loading" until someone confirms it at the loading
+  function fzPutL(l,date,n,withOk){ const st=ldEntry(date,true), key=l.key, e=st.e[key]||(st.e[key]={});
     n=Math.max(0,Math.round(n*100)/100); delete e.x; e.t=st.at=Date.now();
     if(l.ctn>0&&/^whole chicken frozen$/i.test(l.product)){ e.m='ctn'; e.sz=String(l.size||'1100'); e.per=10; e.n=n; delete e.q; }
     else if(l.ctn>0){ e.m='kg'; e.q=Math.round(n*l.ctn*1000)/1000; delete e.n; }
     else { e.m='kg'; e.q=n; delete e.n; }
-    st.ok[key]={on:true,t:e.t}; ldSave(); ldRender(); }
+    if(withOk) st.ok[key]={on:true,t:e.t}; ldSave(); if(withOk) ldRender(); else { try{ if(drvBoardView) renderDrvBoard(); }catch(x){} } }
   window.fzStep=(ki,d)=>{ const r=ldLine(ki); if(!r) return; const l=r.l, cur=l.ctn>0?Math.round(l.load/l.ctn*100)/100:l.load; fzPut(ki,Math.max(0,Math.round(cur)+d)); };
   window.fzIn=(ki,v)=>{ const n=Number(v); if(!isFinite(n)||v==='') return; fzPut(ki,n); };
   window.fzOk=ki=>{ const r=ldLine(ki); if(!r) return; const l=r.l, st=ldEntry(r.c.date,true), key=l.key, o=st.ok[key];
