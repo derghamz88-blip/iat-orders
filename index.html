@@ -9036,13 +9036,24 @@ function sendDriversWhatsAppFromPage(){
       if(!same){ window.DRVZ=z; try{ applyDrvMap(); }catch(e){} const pg=(document.querySelector('.page.on')||{}).id; try{ if(pg==='pg-drivers') drvRerender(); }catch(e){} } }
     catch(e){ console.warn('quote units',e); }
   }
-  async function tsRead(force){
+  let tsStat={ok:null,at:0,err:''};                                    // last try to read the orders list (shown on the page: a phone that cannot read it stays on an old copy)
+  async function tsRead(force,interactive){
     if(tsBusy||(!force&&Date.now()-tsFileAt<25000)) return; tsBusy=true;
-    try{ const t=await tok(); if(!t) return; const j=await readJSON(TS_FILE,t); tsFileAt=Date.now();
+    try{ const t=interactive?await getODToken():await tok();
+      if(!t){ tsStat={ok:false,at:Date.now(),err:'not signed in to OneDrive on this device'}; return; }
+      const j=await readJSON(TS_FILE,t); tsFileAt=Date.now(); tsStat={ok:true,at:tsFileAt,err:''};
       if(j&&typeof j==='object'){ const ch=JSON.stringify(j)!==JSON.stringify(tsFile); tsFile=j; LS.set('iat_ts_file',j); if(ch) tsRefresh(); } }
-    catch(e){ console.warn('truck sales file',e); }
-    finally{ tsBusy=false; }
+    catch(e){ console.warn('truck sales file',e); tsStat={ok:false,at:Date.now(),err:String((e&&e.message)||e).slice(0,80)}; }
+    finally{ tsBusy=false; tsStatShow(); }
   }
+  function tsStatShow(){ const el=document.getElementById('tsStat'); if(el) el.innerHTML=tsStatTxt(); }
+  function tsStatTxt(){
+    const hm=t=>t?new Date(t).toTimeString().slice(0,5):'never';
+    const btn=` <button class="btn btn-sm" onclick="tsReload()">↻ Refresh</button>`;
+    if(tsStat.ok===false) return `<div class="ts-note" style="border-color:var(--red);color:var(--red)">⚠ The orders list could NOT be read (${tsE(tsStat.err)}). This page shows an older copy, so new orders may be missing. Tap Refresh and sign in to OneDrive if asked.${btn}</div>`;
+    return `<div class="ts-note" style="padding:4px 8px">Orders list read at ${hm(tsFileAt||tsStat.at)}.${btn}</div>`;
+  }
+  window.tsReload=async()=>{ toast('Reading the orders list…'); tsFileAt=0; await tsRead(true,true); tsRefresh(); toast(tsStat.ok?'✓ Orders list updated':'⚠ Could not read it: '+tsStat.err,tsStat.ok?'ok':'err'); };
   function tsBadge(){
     const d=((tsFile||{}).days||{})[hdrDate()]||{}; let n=0; Object.values(d).forEach(x=>n+=Object.keys(x||{}).length);
     const b=document.getElementById('tsBadge'); if(b) b.textContent=n;
@@ -9081,13 +9092,13 @@ function sendDriversWhatsAppFromPage(){
       ds.innerHTML=ns.map(n=>{ const c=Object.keys((((tsFile||{}).days||{})[cur.date]||{})[n]||{}).length; return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
     const M=tsModel(cur.date,cur.drv), ro=!!window.IAT_ARCHIVE||tsLocked(M.load), dis=ro?' disabled':'';
     const u=(p,q)=>tsU(p,q);
-    let h='';
+    let h='<div id="tsStat">'+tsStatTxt()+'</div>';
     if(!tsFile) h+=`<div class="ts-note">The list of orders comes from the quotations app on the laptop (OneDrive ${TS_FILE}). Not read yet - sign in to OneDrive (☁) on this device.</div>`;
     else if(tsFile.from&&cur.date<tsFile.from) h+=`<div class="ts-note">Orders come here by themselves from ${tsE(tsFile.from.split('-').reverse().join('/'))} on (earlier days had their quotations already). Extra can be typed and sent for any day.</div>`;
     if(tsLocked(M.load)) h+=`<div class="ts-note" style="border-color:var(--amber)">🚛 ${tsE(M.load.name||'')} is <b>${tsE(M.load.status)}</b> in Odoo: this page cannot change it any more. Change it in Odoo by hand.</div>`;
     // ── the orders, one by one ──
     h+=`<div class="ts-h">Orders of ${tsE(cur.drv)} · ${tsE(cur.date.split('-').reverse().join('/'))} <span class="badge">${M.ords.length}</span></div>`;
-    if(!M.ords.length) h+=`<div class="ts-note">No orders for ${tsE(cur.drv)} on this day${cur.drv!=='KHALID'&&!/khal/i.test(cur.drv)?' (orders come by themselves only from Khalid\'s number - type the Extra below)':''}.</div>`;
+    if(!M.ords.length) h+=`<div class="ts-note">No orders for ${tsE(cur.drv)} on this day${cur.drv!=='KHALID'&&!/khal/i.test(cur.drv)?' (type the Extra below)':''}.</div>`;
     M.ords.forEach(o=>{
       const sm=tsJ(o.msg);
       h+=`<div class="ts-card${o.off||o.cancelled?' ts-off':''}"><div class="ts-ch"><b>${tsE(o.num?'#'+o.num+' ':'')}${tsE(o.customer)}</b>
