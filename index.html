@@ -9005,11 +9005,16 @@ function sendDriversWhatsAppFromPage(){
   }
   // everything on the page for one driver/day: orders (with their lines as loaded), extra, totals
   function tsModel(date,drv){
-    const st=tsEntry(date,drv,false), list=(((tsFile||{}).days||{})[date]||{})[drv]||{}, bin=LS.get('iat_cancel_bin',{})||{};
+    tsMigrate();
+    const st=tsEntry(date,drv,false), ld=ldEntry(date,false), list=(((tsFile||{}).days||{})[date]||{})[drv]||{}, bin=LS.get('iat_cancel_bin',{})||{};
     const ords=Object.entries(list).map(([msg,info])=>{
       const o=tsLinesOf(msg)||{customer:info.cust||'?',num:info.token||'',lines:[],missing:true};
-      o.msg=msg; o.why=info.why||''; o.cancelled=!!bin[msg]; o.off=!!st.off[msg];
-      o.lines.forEach(l=>{ const e=st.edits[l.key]||{}; l.x=!!e.x; l.load=e.q!=null&&e.q!==''?Number(e.q):l.qty; l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; });
+      o.msg=msg; o.why=info.why||''; o.cancelled=!!bin[msg]; const lo=ld.off[msg]; o.off=lo?!!lo.on:!!st.off[msg];
+      // one shared quantity with the 📦 Loaded page (2026-12-28): the newer edit of the two wins, per line
+      o.lines.forEach(l=>{ const e=st.edits[l.key]||{}, le=ld.e[l.key];
+        if(le&&(Number(le.t)||0)>=(Number(e.t)||0)){ l.x=!!le.x; l.load=ldKg(le,l.qty); }
+        else { l.x=!!e.x; l.load=e.q!=null&&e.q!==''?Number(e.q):l.qty; }
+        l.changed=l.x||Math.abs(l.load-l.qty)>1e-9; });
       (st.adds||[]).filter(a=>a.msg===msg).forEach(a=>o.lines.push({product:a.product,size:a.size||'',qty:0,load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',key:'add|'+a.id,add:a.id,changed:true}));
       return o;
     }).sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
@@ -9148,13 +9153,29 @@ function sendDriversWhatsAppFromPage(){
   const tsNow=()=>tsCur();
   window.tsSetQ=(msg,key,v,addId)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); const q=v===''?null:Math.max(0,Number(v)||0);
     if(addId){ const a=x.adds.find(a=>a.id===addId); if(a) a.qty=q||0; }
-    else { const e=x.edits[key]||{}; e.q=q; x.edits[key]=e; const M=tsModel(c.date,c.drv), l=M.ords.flatMap(o=>o.lines).find(l=>l.key===key); if(l&&!e.x&&(q==null||Math.abs(q-l.qty)<1e-9)) delete x.edits[key]; }
+    else { const M=tsModel(c.date,c.drv), l=M.ords.flatMap(o=>o.lines).find(l=>l.key===key); if(l) ldPut(c.date,key,e=>{ e.m='kg'; delete e.n; e.q=q==null?l.qty:q; }); delete x.edits[key]; }
     tsSave(); tsRender(); };
   window.tsX=(msg,key,addId)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv);
     if(addId){ x.adds=x.adds.filter(a=>a.id!==addId); }
-    else { const e=x.edits[key]||{}; e.x=!e.x; x.edits[key]=e; if(!e.x&&e.q==null) delete x.edits[key]; }
+    else { ldPut(c.date,key,e=>{ e.x=!e.x; if(!e.m) e.m='kg'; }); delete x.edits[key]; }
     tsSave(); tsRender(); };
-  window.tsOff=msg=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); if(x.off[msg]) delete x.off[msg]; else x.off[msg]=1; tsSave(); tsRender(); };
+  window.tsOff=msg=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), ld=ldEntry(c.date,true), lo=ld.off[msg], cur=lo?!!lo.on:!!x.off[msg];
+    ld.off[msg]={on:!cur,t:Date.now()}; ld.at=Date.now(); delete x.off[msg]; ldSave(); tsSave(); tsRender(); };
+  // one-time carry-over: quantities / ✕ saved by Truck Sales BEFORE the shared store moved into iat_ld (no per-line time: the time of that driver/day).
+  // Moved only when newer than what Loaded already has for the line, then removed here, so both pages always show the same number.
+  function tsMigrate(){
+    const S=tsState(); let ch=false;
+    Object.keys(S).forEach(k=>{ const date=k.split('|')[0]; const x=S[k]; if(!isDate(date)||!x||typeof x!=='object') return;
+      const at=Number(x.at)||0, ed=Object.keys(x.edits||{}), of=Object.keys(x.off||{}); if(!ed.length&&!of.length) return;
+      const ld=ldEntry(date,true);
+      ed.forEach(key=>{ const e=x.edits[key]||{}, t=Number(e.t)||at, le=ld.e[key];
+        if(!le||(Number(le.t)||0)<t){ const n={m:'kg',t}; if(e.q!=null&&e.q!=='') n.q=Number(e.q); if(e.x) n.x=true; ld.e[key]=n; ld.at=Math.max(Number(ld.at)||0,t); ch=true; } delete x.edits[key]; });
+      of.forEach(msg=>{ const lo=ld.off[msg]; if(!lo||(Number(lo.t)||0)<at){ ld.off[msg]={on:!!x.off[msg],t:at}; ld.at=Math.max(Number(ld.at)||0,at); ch=true; } delete x.off[msg]; });
+      ch=true; });
+    if(ch){ ldSave(); tsSave(); }
+  }
+  // quantity edits of an order line live in the 📦 Loaded state (iat_ld) so both pages show the same numbers
+  function ldPut(date,key,fn){ const ld=ldEntry(date,true), e=ld.e[key]||(ld.e[key]={m:'kg'}); fn(e); e.t=ld.at=Date.now(); ldSave(); }
   function tsPick(id){
     const p=(document.getElementById(id+'P')||{}).value||'', s=(document.getElementById(id+'S')||{}).value||'', q=Number((document.getElementById(id+'Q')||{}).value||0);
     if(!p){ toast('Choose the product','err'); return null; }
@@ -9225,6 +9246,7 @@ function sendDriversWhatsAppFromPage(){
     Object.values(R.drv).forEach(d=>{ d.n=d.u.size; delete d.u; });
     return R; };
   function ldModel(date,fam,rel){
+    tsMigrate();
     const bin=LS.get('iat_cancel_bin',{})||{}, st=ldEntry(date,false), groups=new Map();
     const add=(r,tender)=>{
       if((r.day||hdrDate())!==date) return;
@@ -9314,7 +9336,7 @@ function sendDriversWhatsAppFromPage(){
       const o=val[d]; if(Object.keys(m.e).some(k=>!(o.e||{})[k]||(Number(m.e[k].t)||0)>(Number(o.e[k].t)||0))||Object.keys(m.off).some(k=>!(o.off||{})[k]||(Number(m.off[k].t)||0)>(Number(o.off[k].t)||0))) mine=true;
     });
     Object.keys(S).forEach(d=>{ if(!val||!val[d]) mine=true; });
-    if(ch){ try{ localStorage.setItem('iat_ld',JSON.stringify(S)); }catch(e){} const pg=document.getElementById('pg-loaded'), a=document.activeElement;
+    if(ch){ try{ localStorage.setItem('iat_ld',JSON.stringify(S)); }catch(e){} try{ tsRefresh(); }catch(e){} const pg=document.getElementById('pg-loaded'), a=document.activeElement;
       if(pg&&pg.classList.contains('on')&&!(a&&pg.contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName))) ldRender(); }
     if(mine) setTimeout(()=>LS.set('iat_ld',ldState()),1500);       // this device has newer edits: send the merged copy back
     return ch;
