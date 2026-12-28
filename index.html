@@ -9353,7 +9353,9 @@ function sendDriversWhatsAppFromPage(){
     e.m=m; if(!e.sz) e.sz=(r&&r.l.size)||'1100'; if(!e.per) e.per=10; delete e.x; e.t=st.at=Date.now(); ldSave(); ldRender();
   };
   window.ldOpenT=ki=>{ const k=ldKeys[ki]; if(ldOpen.has(k)) ldOpen.delete(k); else ldOpen.add(k); ldRender(); };
-  window.ldReset=ki=>{ const c=ldCur(), k=ldKeys[ki], st=ldEntry(c.date,true); delete st.e[k]; st.at=Date.now(); ldOpen.delete(k); ldSave(); ldRender(); };
+  window.ldReset=ki=>{ const c=ldCur(), k=ldKeys[ki], st=ldEntry(c.date,true), r=ldLine(ki), t=Date.now();
+    st.e[k]={m:'kg',q:r?r.l.qty:undefined,t}; st.at=t;      // never delete: a deleted entry comes back from another device's older copy (Live merge); a newer 'as ordered' entry wins
+    ldOpen.delete(k); ldSave(); ldRender(); };
   window.ldX=ki=>{ const c=ldCur(), key=ldKeys[ki], st=ldEntry(c.date,true), e=st.e[key]||(st.e[key]={m:'kg'}); e.x=!e.x; e.t=st.at=Date.now(); ldSave(); ldRender(); };
   window.ldOff=gi=>{ const c=ldCur(), gk=ldGks[gi], st=ldEntry(c.date,true); st.off[gk]={on:!(st.off[gk]&&st.off[gk].on),t:Date.now()}; st.at=Date.now(); ldSave(); ldRender(); };
   window.ldSend=rel=>{

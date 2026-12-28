@@ -56,6 +56,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-28: Loaded "↺ as ordered" no longer brings the old number back 2-3 s later: it writes a newer entry at the ordered quantity instead of deleting the entry (a deleted entry was restored by the Live merge from another device's older copy). Rule: never delete an `iat_ld` entry, write a newer one.
 - 2026-12-28: Loaded and Truck Sales (Habib, Khalid) share one quantity per order line: an edit on one page shows on the other.
 - 2026-12-28: Truck Sales page: shows when the orders list (`iat_truck_orders.json`) was last read, a red warning when this device could not read it (a phone that was not signed in to OneDrive stayed on an old copy: Kanz Al Madam for Habib 29/12 was missing), and a ↻ Refresh button that signs in if needed.
 - 2026-12-26: Confirm box (`confDlg`) with a long text (Loaded "Review & send" with many orders, Send this truck) now scrolls inside the box, left-aligned with line breaks, and its buttons stay on screen (it was taller than a phone and could not be sent).
