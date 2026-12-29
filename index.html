@@ -9007,13 +9007,15 @@ function sendDriversWhatsAppFromPage(){
   // that a page opened before this version does not add them without the Extra warning)
   const tsList=(date,drv)=>{ const f=tsFile||{}, g=k=>((((f[k]||{})[date]||{})[drv])||{}); return {...g('days'),...g('own')}; };
   const tsOwn=info=>!!info&&/^(written under his own name|no customer name)$/.test(info.why||'');
+  const tsAutoX=info=>tsOwn(info)&&info.group==='tender';              // tender under his own name: fills Extra by itself, no card of its own (owner 12-30)
+  const tsCards=(date,drv)=>Object.values(tsList(date,drv)).filter(i=>!tsAutoX(i)).length;
   // everything on the page for one driver/day: orders (with their lines as loaded), extra, totals
   function tsModel(date,drv){
     tsMigrate();
     const st=tsEntry(date,drv,false), ld=ldEntry(date,false), list=tsList(date,drv), bin=LS.get('iat_cancel_bin',{})||{};
-    const ords=Object.entries(list).map(([msg,info])=>{
+    const all=Object.entries(list).map(([msg,info])=>{
       const o=tsLinesOf(msg)||{customer:info.cust||'?',num:info.token||'',lines:[],missing:true};
-      o.msg=msg; o.why=info.why||''; o.own=tsOwn(info); o.cancelled=!!bin[msg]; const lo=ld.off[msg]; o.off=lo?!!lo.on:!!st.off[msg];
+      o.msg=msg; o.why=info.why||''; o.own=tsOwn(info); o.autoX=tsAutoX(info); o.cancelled=!!bin[msg]; const lo=ld.off[msg]; o.off=lo?!!lo.on:!!st.off[msg];
       // one shared quantity with the 📦 Loaded page (2026-12-28): the newer edit of the two wins, per line
       o.lines.forEach(l=>{ const e=st.edits[l.key]||{}, le=ld.e[l.key];
         if(le&&(Number(le.t)||0)>=(Number(e.t)||0)){ l.x=!!le.x; l.load=ldKg(le,l.qty); }
@@ -9022,10 +9024,17 @@ function sendDriversWhatsAppFromPage(){
       (st.adds||[]).filter(a=>a.msg===msg).forEach(a=>o.lines.push({product:a.product,size:a.size||'',qty:0,load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',key:'add|'+a.id,add:a.id,changed:true}));
       return o;
     }).sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
+    // his tender orders go into Extra (one not read by IAT Orders yet stays a card, so it is seen)
+    const ords=all.filter(o=>!o.autoX||o.missing), autoO=all.filter(o=>o.autoX&&!o.missing), auto=new Map();
+    autoO.filter(o=>!o.off&&!o.cancelled).forEach(o=>o.lines.forEach(l=>{ const pk=tsPK(l.product,l.size), a=auto.get(pk)||{product:l.product,size:l.size||'',q:0,nums:[]};
+      if(l.x) return; a.q=Math.round((a.q+l.load)*1000)/1000; if(!a.nums.includes(o.num)) a.nums.push(o.num); auto.set(pk,a); }));
     const live=ords.filter(o=>!o.off&&!o.cancelled&&!o.missing);
-    const extra=(st.extra||[]).map(a=>({product:a.product,size:a.size||'',load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',id:a.id}));
+    const extra=(st.extra||[]).map(a=>({product:a.product,size:a.size||'',load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',id:a.id,base:a.base}));
+    // a number typed by hand always wins (never overwritten, also when the order changes later: the page only shows the order's number)
+    extra.forEach(l=>{ l.ord=auto.get(tsPK(l.product,l.size))||null; });
+    auto.forEach((a,pk)=>{ if(!extra.some(l=>tsPK(l.product,l.size)===pk)) extra.push({product:a.product,size:a.size,load:a.q,kind:tsIsT(a.product)?'tender':'fresh',id:'',auto:true,ord:a}); });
     // the same product in Extra AND in an order under his own name: most likely typed by hand before the order came here by itself
-    const dup=extra.filter(l=>l.load>0).map(l=>{ const os=live.filter(o=>o.own).map(o=>({num:o.num,q:o.lines.filter(x=>!x.x&&x.product===l.product).reduce((a,x)=>a+x.load,0)})).filter(o=>o.q>0);
+    const dup=extra.filter(l=>l.load>0&&!l.auto).map(l=>{ const os=live.filter(o=>o.own).map(o=>({num:o.num,q:o.lines.filter(x=>!x.x&&x.product===l.product).reduce((a,x)=>a+x.load,0)})).filter(o=>o.q>0);
       return os.length?{...l,os}:null; }).filter(Boolean);
     const have=new Set(extra.map(l=>tsPK(l.product,l.size)));
     const usual=tsUsual(drv).filter(u=>!have.has(tsPK(u.product,u.size)));     // the driver's usual Extra products, quantity still empty
@@ -9036,7 +9045,7 @@ function sendDriversWhatsAppFromPage(){
     const prodRows=[...rows.values()].filter(r=>r.total>0||Object.values(r.cells).some(c=>c.o>0));
     const lines=prodRows.filter(r=>r.total>0).map(r=>({product:r.product,size:r.size,qty:Math.round(r.total*1000)/1000,unit:tsUnit(r.product),kind:r.kind}));
     const sig=JSON.stringify([date,drv,lines]);
-    return {date,drv,st,ords,live,extra,dup,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
+    return {date,drv,st,ords,live,autoO,extra,dup,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
   }
   // iat_quote_units.json (laptop app): which messages of a customer became SEPARATE quotations, and which of them are frozen-only
   let quAt=0;
@@ -9067,7 +9076,7 @@ function sendDriversWhatsAppFromPage(){
   }
   window.tsReload=async()=>{ toast('Reading the orders list…'); tsFileAt=0; await tsRead(true,true); tsRefresh(); toast(tsStat.ok?'✓ Orders list updated':'⚠ Could not read it: '+tsStat.err,tsStat.ok?'ok':'err'); };
   function tsBadge(){
-    const h=hdrDate(), f=tsFile||{}; let n=0; new Set([...Object.keys((f.days||{})[h]||{}),...Object.keys((f.own||{})[h]||{})]).forEach(d=>n+=Object.keys(tsList(h,d)).length);
+    const h=hdrDate(), f=tsFile||{}; let n=0; new Set([...Object.keys((f.days||{})[h]||{}),...Object.keys((f.own||{})[h]||{})]).forEach(d=>n+=tsCards(h,d));
     const b=document.getElementById('tsBadge'); if(b) b.textContent=n;
   }
   function tsRefresh(){
@@ -9094,6 +9103,15 @@ function sendDriversWhatsAppFromPage(){
       <input id="${id}Q" type="number" step="0.5" min="0" inputmode="decimal" placeholder="qty"><button class="btn btn-teal btn-sm" onclick="${what}">＋ Add</button></div>`;
   }
   window.tsSzShow=id=>{ const p=document.getElementById(id+'P').value, s=document.getElementById(id+'S'); if(s) s.style.display=isCHK(p)?'':'none'; const q=document.getElementById(id+'Q'); if(q) q.placeholder=p?tsU(p,2):'qty'; };
+  // under an Extra line that his tender order fills: where the number comes from, or the order's number when a hand-typed one differs
+  function tsOrdTxt(l,extra,ro){
+    const a=l.ord; if(!a||extra.find(x=>x.ord&&tsPK(x.product,x.size)===tsPK(l.product,l.size))!==l) return '';   // once per product
+    const n=a.nums.map(x=>'#'+x).join(' + '), sum=extra.filter(x=>tsPK(x.product,x.size)===tsPK(l.product,l.size)).reduce((s,x)=>s+x.load,0);
+    if(l.auto) return `<div class="ts-why">from his tender order ${tsE(n)}</div>`;
+    if(Math.abs(sum-a.q)<1e-9) return `<div class="ts-why">same as his tender order ${tsE(n)}</div>`;
+    const ch=l.base!=null&&Math.abs(l.base-a.q)>1e-9;
+    return `<div class="ts-why" style="color:var(--amber)">${ch?`⚠ his tender order ${tsE(n)} changed: ${tsF(l.base)} → ${tsF(a.q)}`:`typed by hand · his tender order ${tsE(n)}: ${tsF(a.q)}`}${ro?'':` <button class="btn btn-sm" onclick='tsExOrd(${tsJ(l.product)},${tsJ(l.size)})'>use ${tsF(a.q)}</button>`}</div>`;
+  }
   function tsRender(){
     const body=document.getElementById('tsBody'); if(!body) return;
     tsBadge();
@@ -9101,7 +9119,7 @@ function sendDriversWhatsAppFromPage(){
     const cur=tsCur();
     if(dd&&!isDate(dd.value)) dd.value=cur.date;
     if(ds){ const ns=[...new Set([...(drivers||[]).map(d=>String(d).trim().toUpperCase()).filter(Boolean),...((tsFile&&tsFile.drivers)||[]),cur.drv].filter(Boolean))];
-      ds.innerHTML=ns.map(n=>{ const c=Object.keys(tsList(cur.date,n)).length; return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
+      ds.innerHTML=ns.map(n=>{ const c=tsCards(cur.date,n); return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
     const M=tsModel(cur.date,cur.drv), ro=!!window.IAT_ARCHIVE||tsLocked(M.load), dis=ro?' disabled':'';
     const u=(p,q)=>tsU(p,q);
     let h='<div id="tsStat">'+tsStatTxt()+'</div>';
@@ -9130,9 +9148,10 @@ function sendDriversWhatsAppFromPage(){
     if(M.dup.length) h+=`<div class="ts-note" style="margin:0 0 6px;border-color:var(--red);color:var(--red)">⚠ <b>Counted twice?</b> These are in Extra and also in his own order above:`
       +M.dup.map(d=>`<div style="margin-top:4px">${tsE(tsPK(d.product,d.size))}: Extra <b>${tsF(d.load)}</b> + ${d.os.map(o=>`#${tsE(o.num)} <b>${tsF(o.q)}</b>`).join(' + ')}${ro?'':` <button class="btn btn-sm" onclick='tsExDel(${tsJ(d.id)})'>✕ take out of Extra</button>`}</div>`).join('')+`</div>`;
     const exU=ro?[]:M.usual;
-    if(M.extra.length||exU.length) h+=`<table class="ts-t"><tr><th>Product</th><th>Qty</th><th></th></tr>`+M.extra.map(l=>`<tr><td>${tsE(tsPK(l.product,l.size))}</td>
-      <td><input type="number" step="0.5" min="0" inputmode="decimal" value="${tsF(l.load)}"${dis} onchange='tsExQ(${tsJ(l.id)},this.value)'> ${u(l.product,l.load)}</td>
-      <td><button class="btn btn-sm"${dis} onclick='tsExDel(${tsJ(l.id)})'>✕</button></td></tr>`).join('')+exU.map(x=>`<tr class="ts-us"><td>${tsE(tsPK(x.product,x.size))}</td>
+    if(M.extra.length||exU.length) h+=`<table class="ts-t"><tr><th>Product</th><th>Qty</th><th></th></tr>`+M.extra.map(l=>{ const pp=`${tsJ(l.product)},${tsJ(l.size)}`;
+      return `<tr><td>${tsE(tsPK(l.product,l.size))}${tsOrdTxt(l,M.extra,ro)}</td>
+      <td><input type="number" step="0.5" min="0" inputmode="decimal" value="${tsF(l.load)}"${dis} onchange='${l.auto?`tsUsQ(${pp},this.value)`:`tsExQ(${tsJ(l.id)},this.value)`}'> ${u(l.product,l.load)}</td>
+      <td>${l.ord&&!l.load?'':`<button class="btn btn-sm"${dis} onclick='${l.auto?`tsUsQ(${pp},0)`:`tsExDel(${tsJ(l.id)})`}'>✕</button>`}</td></tr>`; }).join('')+exU.map(x=>`<tr class="ts-us"><td>${tsE(tsPK(x.product,x.size))}</td>
       <td><input type="number" step="0.5" min="0" inputmode="decimal" placeholder="-" onchange='tsUsQ(${tsJ(x.product)},${tsJ(x.size)},this.value)'> ${u(x.product,2)}</td>
       <td><button class="btn btn-sm" title="take it off the list" onclick='tsUsDel(${tsJ(x.product)},${tsJ(x.size)})'>✕</button></td></tr>`).join('')+`</table>`;
     else h+=`<div class="ts-note" style="margin:0 0 6px">No extra yet.</div>`;
@@ -9192,12 +9211,22 @@ function sendDriversWhatsAppFromPage(){
     return {id:'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),product:p,size:isCHK(p)?s:'',qty:q};
   }
   window.tsAdd=(msg,id)=>{ const a=tsPick(id); if(!a) return; const c=tsNow(), x=tsTouch(c.date,c.drv); a.msg=msg; x.adds.push(a); tsSave(); tsRender(); };
-  window.tsExAdd=()=>{ const a=tsPick('tsEx'); if(!a) return; const c=tsNow(), x=tsTouch(c.date,c.drv); x.extra.push(a); tsLearn(c.drv,[a],false); tsSave(); tsRender(); };
-  window.tsUsQ=(product,size,v)=>{ const q=Math.max(0,Number(v)||0); if(!q) return; const c=tsNow(), x=tsTouch(c.date,c.drv);
-    x.extra.push({id:'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),product,size:size||'',qty:q}); tsSave(); tsRender(); };
+  // his tender order's number for that product, when it fills Extra (null = none)
+  const tsAutoOf=(c,product,size)=>{ const l=tsModel(c.date,c.drv).extra.find(l=>l.ord&&tsPK(l.product,l.size)===tsPK(product,size)); return l?{q:l.ord.q,auto:!!l.auto}:null; };
+  window.tsExAdd=()=>{ const a=tsPick('tsEx'); if(!a) return; const c=tsNow(), o=tsAutoOf(c,a.product,a.size), x=tsTouch(c.date,c.drv);
+    if(o){ a.base=o.q; if(o.auto) x.extra.push({...a,id:a.id+'o',qty:o.q}); }          // added ON TOP of what his tender order filled in
+    x.extra.push(a); tsLearn(c.drv,[a],false); tsSave(); tsRender(); };
+  window.tsUsQ=(product,size,v)=>{ const q=Math.max(0,Number(v)||0), c=tsNow(), o=tsAutoOf(c,product,size); if(!q&&!o) return; const x=tsTouch(c.date,c.drv);
+    const had=x.extra.find(b=>tsPK(b.product,b.size)===tsPK(product,size)); if(had){ had.qty=q; if(o) had.base=o.q; tsSave(); tsRender(); return; }   // the same line sent twice by the browser never makes two
+    x.extra.push({id:'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),product,size:size||'',qty:q,...(o?{base:o.q}:{})}); tsSave(); tsRender(); };
   window.tsUsDel=(product,size)=>{ const c=tsNow(), I=tsItems(c.drv); const pk=tsPK(product,size); delete I.p[pk]; I.gone[pk]=1; I.at=Date.now(); tsSave(); tsRender(); };
-  window.tsExQ=(id,v)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), a=x.extra.find(a=>a.id===id); if(a) a.qty=Math.max(0,Number(v)||0); tsSave(); tsRender(); };
-  window.tsExDel=id=>{ const c=tsNow(), x=tsTouch(c.date,c.drv); x.extra=x.extra.filter(a=>a.id!==id); tsSave(); tsRender(); };
+  window.tsExQ=(id,v)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), a=x.extra.find(a=>a.id===id); if(a){ a.qty=Math.max(0,Number(v)||0); const o=tsAutoOf(c,a.product,a.size); if(o) a.base=o.q; } tsSave(); tsRender(); };
+  window.tsExDel=id=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), a=x.extra.find(a=>a.id===id); if(!a) return;
+    const pk=tsPK(a.product,a.size), o=tsAutoOf(c,a.product,a.size);
+    if(o&&x.extra.filter(b=>tsPK(b.product,b.size)===pk).length===1){ a.qty=0; a.base=o.q; }   // ✕ = not loaded: the order must not fill it again
+    else x.extra=x.extra.filter(a=>a.id!==id);
+    tsSave(); tsRender(); };
+  window.tsExOrd=(product,size)=>{ const c=tsNow(), x=tsTouch(c.date,c.drv), pk=tsPK(product,size); x.extra=x.extra.filter(b=>tsPK(b.product,b.size)!==pk); tsSave(); tsRender(); };
   window.tsSend=()=>{
     const c=tsNow(), M=tsModel(c.date,c.drv);
     if(window.IAT_ARCHIVE||tsLocked(M.load)) return;
@@ -9207,7 +9236,7 @@ function sendDriversWhatsAppFromPage(){
       try{
         const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
         const at=Date.now();
-        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.map(o=>o.msg),skip:M.ords.filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
+        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.concat(M.autoO.filter(o=>!o.off&&!o.cancelled)).map(o=>o.msg),skip:M.ords.concat(M.autoO).filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
         const r=await fetch(G+TS_DIR+'/'+c.date+'_'+c.drv.replace(/[^A-Z0-9]+/g,'_')+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!r.ok) throw new Error('OneDrive '+r.status);
         const x=tsTouch(c.date,c.drv); x.sent={at,sig:M.sig}; tsLearn(c.drv,M.extra.filter(l=>l.load>0),true); tsSave();
