@@ -9003,13 +9003,17 @@ function sendDriversWhatsAppFromPage(){
     const r0=rows[0];
     return {customer:String(r0.customer||'').replace(/\s+tender$/i,''),num:(t.length||m.length?'T':'')+String((m.length?r0.tNum:r0.num)||''),lines};
   }
+  // orders put on a driver's page by the quotations app: "days" + "own" (written under his own name "Khalid", owner 12-29; kept apart so
+  // that a page opened before this version does not add them without the Extra warning)
+  const tsList=(date,drv)=>{ const f=tsFile||{}, g=k=>((((f[k]||{})[date]||{})[drv])||{}); return {...g('days'),...g('own')}; };
+  const tsOwn=info=>!!info&&/^(written under his own name|no customer name)$/.test(info.why||'');
   // everything on the page for one driver/day: orders (with their lines as loaded), extra, totals
   function tsModel(date,drv){
     tsMigrate();
-    const st=tsEntry(date,drv,false), ld=ldEntry(date,false), list=(((tsFile||{}).days||{})[date]||{})[drv]||{}, bin=LS.get('iat_cancel_bin',{})||{};
+    const st=tsEntry(date,drv,false), ld=ldEntry(date,false), list=tsList(date,drv), bin=LS.get('iat_cancel_bin',{})||{};
     const ords=Object.entries(list).map(([msg,info])=>{
       const o=tsLinesOf(msg)||{customer:info.cust||'?',num:info.token||'',lines:[],missing:true};
-      o.msg=msg; o.why=info.why||''; o.cancelled=!!bin[msg]; const lo=ld.off[msg]; o.off=lo?!!lo.on:!!st.off[msg];
+      o.msg=msg; o.why=info.why||''; o.own=tsOwn(info); o.cancelled=!!bin[msg]; const lo=ld.off[msg]; o.off=lo?!!lo.on:!!st.off[msg];
       // one shared quantity with the 📦 Loaded page (2026-12-28): the newer edit of the two wins, per line
       o.lines.forEach(l=>{ const e=st.edits[l.key]||{}, le=ld.e[l.key];
         if(le&&(Number(le.t)||0)>=(Number(e.t)||0)){ l.x=!!le.x; l.load=ldKg(le,l.qty); }
@@ -9020,6 +9024,9 @@ function sendDriversWhatsAppFromPage(){
     }).sort((a,b)=>String(a.num).localeCompare(String(b.num),undefined,{numeric:true}));
     const live=ords.filter(o=>!o.off&&!o.cancelled&&!o.missing);
     const extra=(st.extra||[]).map(a=>({product:a.product,size:a.size||'',load:Number(a.qty)||0,kind:tsIsT(a.product)?'tender':'fresh',id:a.id}));
+    // the same product in Extra AND in an order under his own name: most likely typed by hand before the order came here by itself
+    const dup=extra.filter(l=>l.load>0).map(l=>{ const os=live.filter(o=>o.own).map(o=>({num:o.num,q:o.lines.filter(x=>!x.x&&x.product===l.product).reduce((a,x)=>a+x.load,0)})).filter(o=>o.q>0);
+      return os.length?{...l,os}:null; }).filter(Boolean);
     const have=new Set(extra.map(l=>tsPK(l.product,l.size)));
     const usual=tsUsual(drv).filter(u=>!have.has(tsPK(u.product,u.size)));     // the driver's usual Extra products, quantity still empty
     const rows=new Map();                                             // product key -> {product,size,kind,cells:{msg:{q,o}},extra,total}
@@ -9029,7 +9036,7 @@ function sendDriversWhatsAppFromPage(){
     const prodRows=[...rows.values()].filter(r=>r.total>0||Object.values(r.cells).some(c=>c.o>0));
     const lines=prodRows.filter(r=>r.total>0).map(r=>({product:r.product,size:r.size,qty:Math.round(r.total*1000)/1000,unit:tsUnit(r.product),kind:r.kind}));
     const sig=JSON.stringify([date,drv,lines]);
-    return {date,drv,st,ords,live,extra,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
+    return {date,drv,st,ords,live,extra,dup,usual,prodRows,lines,sig,load:(((tsFile||{}).loads||{})[date+'|'+drv])||null,wa:(((tsFile||{}).wa||{})[date+'|'+drv])||[]};
   }
   // iat_quote_units.json (laptop app): which messages of a customer became SEPARATE quotations, and which of them are frozen-only
   let quAt=0;
@@ -9060,7 +9067,7 @@ function sendDriversWhatsAppFromPage(){
   }
   window.tsReload=async()=>{ toast('Reading the orders list…'); tsFileAt=0; await tsRead(true,true); tsRefresh(); toast(tsStat.ok?'✓ Orders list updated':'⚠ Could not read it: '+tsStat.err,tsStat.ok?'ok':'err'); };
   function tsBadge(){
-    const d=((tsFile||{}).days||{})[hdrDate()]||{}; let n=0; Object.values(d).forEach(x=>n+=Object.keys(x||{}).length);
+    const h=hdrDate(), f=tsFile||{}; let n=0; new Set([...Object.keys((f.days||{})[h]||{}),...Object.keys((f.own||{})[h]||{})]).forEach(d=>n+=Object.keys(tsList(h,d)).length);
     const b=document.getElementById('tsBadge'); if(b) b.textContent=n;
   }
   function tsRefresh(){
@@ -9094,7 +9101,7 @@ function sendDriversWhatsAppFromPage(){
     const cur=tsCur();
     if(dd&&!isDate(dd.value)) dd.value=cur.date;
     if(ds){ const ns=[...new Set([...(drivers||[]).map(d=>String(d).trim().toUpperCase()).filter(Boolean),...((tsFile&&tsFile.drivers)||[]),cur.drv].filter(Boolean))];
-      ds.innerHTML=ns.map(n=>{ const c=Object.keys((((tsFile||{}).days||{})[cur.date]||{})[n]||{}).length; return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
+      ds.innerHTML=ns.map(n=>{ const c=Object.keys(tsList(cur.date,n)).length; return `<option value="${tsE(n)}"${n===cur.drv?' selected':''}>${tsE(n)}${c?' ('+c+')':''}</option>`; }).join(''); }
     const M=tsModel(cur.date,cur.drv), ro=!!window.IAT_ARCHIVE||tsLocked(M.load), dis=ro?' disabled':'';
     const u=(p,q)=>tsU(p,q);
     let h='<div id="tsStat">'+tsStatTxt()+'</div>';
@@ -9120,6 +9127,8 @@ function sendDriversWhatsAppFromPage(){
     });
     // ── extra ──
     h+=`<div class="ts-h">➕ Extra for ${tsE(cur.drv)}</div><div class="ts-card">`;
+    if(M.dup.length) h+=`<div class="ts-note" style="margin:0 0 6px;border-color:var(--red);color:var(--red)">⚠ <b>Counted twice?</b> These are in Extra and also in his own order above:`
+      +M.dup.map(d=>`<div style="margin-top:4px">${tsE(tsPK(d.product,d.size))}: Extra <b>${tsF(d.load)}</b> + ${d.os.map(o=>`#${tsE(o.num)} <b>${tsF(o.q)}</b>`).join(' + ')}${ro?'':` <button class="btn btn-sm" onclick='tsExDel(${tsJ(d.id)})'>✕ take out of Extra</button>`}</div>`).join('')+`</div>`;
     const exU=ro?[]:M.usual;
     if(M.extra.length||exU.length) h+=`<table class="ts-t"><tr><th>Product</th><th>Qty</th><th></th></tr>`+M.extra.map(l=>`<tr><td>${tsE(tsPK(l.product,l.size))}</td>
       <td><input type="number" step="0.5" min="0" inputmode="decimal" value="${tsF(l.load)}"${dis} onchange='tsExQ(${tsJ(l.id)},this.value)'> ${u(l.product,l.load)}</td>
@@ -9193,11 +9202,12 @@ function sendDriversWhatsAppFromPage(){
     const c=tsNow(), M=tsModel(c.date,c.drv);
     if(window.IAT_ARCHIVE||tsLocked(M.load)) return;
     const txt=M.lines.map(l=>tsF(l.qty)+' '+tsU(l.product,l.qty)+' '+tsPK(l.product,l.size)).join('\n');
-    confDlg(`Send to the Truck Sale of ${c.drv} for ${c.date.split('-').reverse().join('/')}?\n\n${txt||'(nothing - the load from this page is taken off)'}\n\nOdoo gets it as Draft; the truck-loads group gets a summary.`,async()=>{
+    const dupT=M.dup.length?'⚠ COUNTED TWICE? In Extra and also in his own order:\n'+M.dup.map(d=>`${tsPK(d.product,d.size)}: Extra ${tsF(d.load)} + ${d.os.map(o=>'#'+o.num+' '+tsF(o.q)).join(' + ')}`).join('\n')+'\n\n':'';
+    confDlg(`${dupT}Send to the Truck Sale of ${c.drv} for ${c.date.split('-').reverse().join('/')}?\n\n${txt||'(nothing - the load from this page is taken off)'}\n\nOdoo gets it as Draft; the truck-loads group gets a summary.`,async()=>{
       try{
         const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
         const at=Date.now();
-        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
+        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.map(o=>o.msg),skip:M.ords.filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
         const r=await fetch(G+TS_DIR+'/'+c.date+'_'+c.drv.replace(/[^A-Z0-9]+/g,'_')+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!r.ok) throw new Error('OneDrive '+r.status);
         const x=tsTouch(c.date,c.drv); x.sent={at,sig:M.sig}; tsLearn(c.drv,M.extra.filter(l=>l.load>0),true); tsSave();
