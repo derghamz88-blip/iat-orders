@@ -57,6 +57,7 @@ A GitHub check (`CLAUDE.md check`, `.github/workflows/docs-check.yml`) fails a P
 After a merge, a GitHub Action (`.github/workflows/log-merged-pr.yml`) adds one `(auto-logged)` line (date, PR number, title) to "Recent changes" by itself when the PR did not touch this file; label `no-auto-log` skips it. It never replaces updating this file by hand when behaviour, a rule or a file location changes. Keep the list at most 25 lines (the Action trims older ones).
 
 ## Recent changes
+- 2026-12-30: "mixcut" / "mix cut" is read as Mix Chicken (MLS Mushrif 29/12 came in as the raw word "mixcut 1000g" and the quotation waited); same rule in the quotations app (iat-laptop). A product matched by hand on the phone page now also reaches this reading through `iat_line_fixes.json`.
 - 2026-12-30: Truck Sales: tender written under Khalid's own name fills his Extra line by itself instead of its own order card; a hand-typed number is never overwritten.
 - 2026-12-29: Truck Sales shows the orders written under Khalid's own name and warns when the same product is also in Extra.
 - 2026-12-28: Loaded "↺ as ordered" no longer brings the old number back 2-3 s later: it writes a newer entry at the ordered quantity instead of deleting the entry (a deleted entry was restored by the Live merge from another device's older copy). Rule: never delete an `iat_ld` entry, write a newer one.
