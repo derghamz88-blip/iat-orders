@@ -6836,7 +6836,7 @@ function matchProduct(raw) {
   if (/chicken\s*blw\s*wings?/i.test(r)) return 'Chicken BLW Wings';
   if (/\bfries\b|french\s*fr/i.test(r)) return 'French fries';
   if (/frozen.*chicken|chicken.*frozen|whole.*chicken.*frozen/i.test(r)) return 'Whole Chicken Frozen';
-  if (/mix.*chicken|chicken.*mix/i.test(r)) return 'Mix Chicken';
+  if (/mix.*chicken|chicken.*mix|\bmix\s*-?\s*cuts?\b/i.test(r)) return 'Mix Chicken';   // "mixcut 1000g" (MLS Mushrif 29/12); same rule in the quotations app
   if (/\bchicken\b|\bchkn\b/i.test(r)) return 'Chicken';
 
   return bestMatch(r, products);
