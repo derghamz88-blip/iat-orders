@@ -9361,7 +9361,9 @@ function sendDriversWhatsAppFromPage(){
       m.lines.forEach(l=>{ const r=row(l.product,l.size); r.drv[m.drv]=(r.drv[m.drv]||0)+l.qty; r.total+=l.qty; }); });
     const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
     list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
-    return {D,list};
+    const S=new Map();                                  // simple view: one line per product, sizes added together, everything in kg (trays = tray size x trays)
+    list.forEach(r=>{ const a=S.get(r.product)||{product:r.product,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray') a.trays+=r.total; S.set(r.product,a); });
+    return {D,list,simple:[...S.values()].filter(a=>a.kg>0)};
   }
   const totR=x=>Math.round(x*1000)/1000;
   function totRender(M,body,c){
@@ -9369,7 +9371,8 @@ function sendDriversWhatsAppFromPage(){
     ldSumUpd(M);
     if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
     const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
-    let h=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totCsv()">⬇ Excel (CSV)</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
+    let h=`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
+    h+=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totCsv()">⬇ Excel (CSV)</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
     h+=`<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:.78rem;width:100%"><thead><tr style="color:var(--muted);font-size:.68rem"><th style="${th};text-align:left">Product</th><th style="${th}">Ordered</th><th style="${th}">Loaded (orders)</th>${R.D.map(d=>`<th style="${th}">${tsE(d)} truck</th>`).join('')}<th style="${th}">TOTAL</th><th style="${th};text-align:left">Unit</th></tr></thead><tbody>`;
     const tot={ord:0,ordLoad:0,kg:0,drv:{}};
     R.list.forEach(r=>{ tot.kg+=r.kg; tot.ord+=r.unit==='tray'?0:r.ord; tot.ordLoad+=r.unit==='tray'?0:r.ordLoad;
@@ -9381,7 +9384,7 @@ function sendDriversWhatsAppFromPage(){
     const rows=[['Product','Size g','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit','kg']].concat(R.list.map(r=>[r.product,r.size,totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit,totR(r.kg)]));
     const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'})); a.download='loaded_'+c.date+'.csv'; document.body.appendChild(a); a.click(); a.remove(); };
   window.totCopy=()=>{ const R=window._totR; if(!R) return;
-    const t=[['Product','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit']].concat(R.list.map(r=>[r.product+(r.size?' '+r.size+' g':''),totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit])).map(r=>r.join('\t')).join('\n');
+    const t=R.simple.map(a=>a.product+'\t'+totR(a.kg)+' kg').join('\n')+'\n\n'+[['Product','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit']].concat(R.list.map(r=>[r.product+(r.size?' '+r.size+' g':''),totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit])).map(r=>r.join('\t')).join('\n');
     try{ navigator.clipboard.writeText(t).then(()=>toast('Copied','ok')); }catch(e){ toast('Copy failed','err'); } };
   const ldResTxt=(l,off)=>off||l.x?'not loaded':l.changed?`loaded ${tsF(l.load)} ${l.unit}${l.e&&l.e.m&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':''}`:'as ordered';
   // for production: cartons / pieces loaded per piece size, from the lines typed as cartons or pieces (kg lines have no carton count)
