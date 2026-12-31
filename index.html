@@ -9401,10 +9401,11 @@ function sendDriversWhatsAppFromPage(){
     const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
     list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
     const S=new Map();                                  // simple view: one line per product, sizes added together, everything in kg (trays = tray size x trays)
-    list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=nm; const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; S.set(nm2,a); });
+    list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=totName(nm); const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; (a.rows=a.rows||[]).push({label:r.size?r.size+' g':/\s500$/.test(r.product)?'500 g trays':r.unit==='tray'?'trays':'',qty:r.total,unit:r.unit,kg:r.kg,drv:r.drv}); S.set(nm2,a); });
     return {D,list,listed:tmsg.size>0,trSrc,fx,simple:[...S.values()].filter(a=>a.kg>0)};
   }
   const totR=x=>Math.round(x*1000)/1000;
+  const totName=p=>p==='KG'?'Tender Breast':p;            // display only: the product stays KG everywhere else (orders, Excel, Odoo)
   function totRender(M,body,c){
     const R=ldTotals(c.date,M), ds=c.date.split('-').reverse().join('/');
     ldSumUpd(M);
@@ -9421,19 +9422,44 @@ function sendDriversWhatsAppFromPage(){
     if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
     const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
     let h=warn+`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
-    h+=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totCsv()">⬇ Excel (CSV)</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
+    h+=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totPic(false)">🖼 Picture</button><button class="btn btn-sm" onclick="totPic(true)">🖼 + details</button><button class="btn btn-sm" onclick="totCsv(true)">⬇ Excel short</button><button class="btn btn-sm" onclick="totCsv()">⬇ Excel detailed</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
     h+=`<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:.78rem;width:100%"><thead><tr style="color:var(--muted);font-size:.68rem"><th style="${th};text-align:left">Product</th><th style="${th}">Ordered</th><th style="${th}">Loaded (orders)</th>${R.D.map(d=>`<th style="${th}">${tsE(d)} truck</th>`).join('')}<th style="${th}">TOTAL</th><th style="${th};text-align:left">Unit</th></tr></thead><tbody>`;
     const tot={ord:0,ordLoad:0,kg:0,drv:{}};
     R.list.forEach(r=>{ tot.kg+=r.kg; tot.ord+=r.unit==='tray'?0:r.ord; tot.ordLoad+=r.unit==='tray'?0:r.ordLoad;
-      h+=`<tr><td style="${td};text-align:left">${tsE(r.product)}${r.size?' '+tsE(r.size)+' g':''}</td><td style="${td};color:var(--muted)">${tsF(totR(r.ord))}</td><td style="${td}">${r.ordLoad?tsF(totR(r.ordLoad)):''}</td>${R.D.map(d=>`<td style="${td}">${r.drv[d]?tsF(totR(r.drv[d])):''}</td>`).join('')}<td style="${td};font-weight:700">${tsF(totR(r.total))}</td><td style="${td};text-align:left">${r.unit}${r.unit==='tray'?` <small style="color:var(--muted)">≈ ${tsF(totR(r.kg))} kg</small>`:''}</td></tr>`; });
+      h+=`<tr><td style="${td};text-align:left">${tsE(totName(r.product))}${r.size?' '+tsE(r.size)+' g':''}</td><td style="${td};color:var(--muted)">${tsF(totR(r.ord))}</td><td style="${td}">${r.ordLoad?tsF(totR(r.ordLoad)):''}</td>${R.D.map(d=>`<td style="${td}">${r.drv[d]?tsF(totR(r.drv[d])):''}</td>`).join('')}<td style="${td};font-weight:700">${tsF(totR(r.total))}</td><td style="${td};text-align:left">${r.unit}${r.unit==='tray'?` <small style="color:var(--muted)">≈ ${tsF(totR(r.kg))} kg</small>`:''}</td></tr>`; });
     h+=`</tbody></table></div><div style="font-size:.7rem;color:var(--muted);padding:6px 2px">Loaded (orders) = orders after your Loaded edits (cancelled / not loaded = 0). Truck columns = the load of that driver from the Truck Sales page: his orders after your edits + Extra. An order on a truck page is counted once, there. Tender trays are shown in trays with the kg beside them.</div>`;
     body.innerHTML=h; window._totR=R;
   }
-  window.totCsv=()=>{ const R=window._totR; if(!R) return; const c=ldCur(), q=x=>'"'+String(x).replace(/"/g,'""')+'"';
-    const rows=[['Product','Size g','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit','kg']].concat(R.list.map(r=>[r.product,r.size,totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit,totR(r.kg)]));
-    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'})); a.download='loaded_'+c.date+'.csv'; document.body.appendChild(a); a.click(); a.remove(); };
+
+  // 🖼 picture of the totals (owner 12-31): one line per product (kg), optionally the sizes / packs under it; shared as an image (WhatsApp) or downloaded
+  function totDraw(R,date,det){
+    const ds=date.split('-').reverse().join('/'), L=[];
+    R.simple.forEach(a=>{ L.push({t:a.product,v:tsF(totR(a.kg))+' kg',b:1});
+      if(det&&a.rows.length>1) a.rows.slice().sort((x,y)=>y.kg-x.kg).forEach(r=>{ const d=Object.keys(r.drv||{}).filter(k=>r.drv[k]).map(k=>k.charAt(0)+k.slice(1).toLowerCase()+' '+tsF(totR(r.drv[k]))).join(', ');
+        L.push({t:'   '+(r.label||'loose kg')+(d?'  (of it '+d+')':''),v:r.unit==='tray'?tsF(totR(r.qty))+' trays = '+tsF(totR(r.kg))+' kg':tsF(totR(r.kg))+' kg',b:0}); }); });
+    const W=760, pad=30, lh=40, sm=32, head=96, H=head+L.reduce((h,l)=>h+(l.b?lh:sm),0)+pad+10, K=2;
+    const c=document.createElement('canvas'); c.width=W*K; c.height=H*K; const g=c.getContext('2d'); g.scale(K,K);
+    g.fillStyle='#fff'; g.fillRect(0,0,W,H); g.fillStyle='#111'; g.font='bold 26px sans-serif'; g.fillText('IAT - Loaded '+ds,pad,46);
+    g.fillStyle='#666'; g.font='16px sans-serif'; g.fillText('what left the company, per product'+(det?' (with details)':'')+' - kg',pad,72);
+    let y=head; g.strokeStyle='#ccc'; g.beginPath(); g.moveTo(pad,y-14); g.lineTo(W-pad,y-14); g.stroke();
+    L.forEach(l=>{ y+=l.b?lh:sm; g.textAlign='left'; g.fillStyle=l.b?'#111':'#555'; g.font=l.b?'bold 22px sans-serif':'17px sans-serif'; g.fillText(l.t,pad,y-(l.b?10:9));
+      g.textAlign='right'; g.fillText(l.v,W-pad,y-(l.b?10:9)); if(l.b){ g.strokeStyle='#eee'; g.beginPath(); g.moveTo(pad,y-2); g.lineTo(W-pad,y-2); g.stroke(); } });
+    return c;
+  }
+  window.totPic=det=>{ const R=window._totR; if(!R) return; const c=ldCur(), cv=totDraw(R,c.date,det), url=cv.toDataURL('image/png');
+    let o=document.getElementById('totPicBox'); if(o) o.remove(); o=document.createElement('div'); o.id='totPicBox';
+    o.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.75);display:flex;flex-direction:column;align-items:center;padding:10px;overflow:auto';
+    o.innerHTML=`<div style="display:flex;gap:8px;margin-bottom:8px"><button class="btn btn-teal" id="totShare">📤 Share</button><button class="btn" onclick="document.getElementById('totPicBox').remove()">Close</button></div><img src="${url}" style="max-width:100%;background:#fff;border-radius:6px">`;
+    document.body.appendChild(o);
+    document.getElementById('totShare').onclick=()=>{ cv.toBlob(async b=>{ const f=new File([b],'loaded_'+c.date+(det?'_details':'')+'.png',{type:'image/png'});
+      try{ if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:'IAT Loaded '+c.date}); return; } }catch(e){ if(e&&e.name==='AbortError') return; }
+      const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=f.name; document.body.appendChild(a); a.click(); a.remove(); toast('Picture saved','ok'); },'image/png'); };
+  };
+  window.totCsv=short=>{ const R=window._totR; if(!R) return; const c=ldCur(), q=x=>'"'+String(x).replace(/"/g,'""')+'"';
+    const rows=short===true?[['Product','Total kg','Trays']].concat(R.simple.map(a=>[a.product,totR(a.kg),a.trays?totR(a.trays):''])):[['Product','Size g','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit','kg']].concat(R.list.map(r=>[totName(r.product),r.size,totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit,totR(r.kg)]));
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'})); a.download='loaded_'+c.date+(short===true?'_short':'')+'.csv'; document.body.appendChild(a); a.click(); a.remove(); };
   window.totCopy=()=>{ const R=window._totR; if(!R) return;
-    const t=R.simple.map(a=>a.product+'\t'+totR(a.kg)+' kg').join('\n')+'\n\n'+[['Product','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit']].concat(R.list.map(r=>[r.product+(r.size?' '+r.size+' g':''),totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit])).map(r=>r.join('\t')).join('\n');
+    const t=R.simple.map(a=>a.product+'\t'+totR(a.kg)+' kg').join('\n')+'\n\n'+[['Product','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit']].concat(R.list.map(r=>[totName(r.product)+(r.size?' '+r.size+' g':''),totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit])).map(r=>r.join('\t')).join('\n');
     try{ navigator.clipboard.writeText(t).then(()=>toast('Copied','ok')); }catch(e){ toast('Copy failed','err'); } };
   const ldResTxt=(l,off)=>off||l.x?'not loaded':l.changed?`loaded ${tsF(l.load)} ${l.unit}${l.e&&l.e.m&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':''}`:'as ordered';
   // for production: cartons / pieces loaded per piece size, from the lines typed as cartons or pieces (kg lines have no carton count)
