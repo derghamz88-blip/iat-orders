@@ -15,7 +15,7 @@
   try{ A=JSON.parse(sessionStorage.getItem('iat_archive')||'null'); }catch(e){ A=null; }
   if(!A||!A.data){ window.IAT_ARCHIVE=null; return; }
   const b=A.data;
-  window.IAT_ARCHIVE={name:A.name||'',saved:b.saved||'',savedTs:b.savedTs||0};
+  window.IAT_ARCHIVE={name:A.name||'',saved:b.saved||'',savedTs:b.savedTs||0,hasLd:!!b.loaded,hasTf:!!b.truckFile};
 
   // ── storage: data keys come from the snapshot, every iat_ write stays in memory ──
   const P=Storage.prototype, rg=P.getItem, rs=P.setItem, rr=P.removeItem, ls=window.localStorage;
@@ -26,6 +26,9 @@
   const DATA={iat_orders:b.orders,iat_to:b.tenderOrders,iat_c:b.customers,iat_p:b.products,iat_d:b.drivers,
     iat_tp:b.tenderProds,iat_freq:b.freq,iat_pg:b.priceGroups,iat_cg:b.custGroups,iat_inv:b.invoices,
     iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_ts:b.truckSales,iat_ld:b.loaded,iat_ts_file:b.truckFile,iat_drvmap:b.drvMap||{},iat_drvmap_seeded:true,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
+  // a snapshot saved before the Loaded / Truck Sales pages stored their state has no `loaded` / `truckFile`: then this device's own saved copy stays
+  // (Live keeps it 14 days on every device), so the edits of that day (frozen cartons, order lines) are not thrown away
+  ['iat_ld','iat_ts_file'].forEach(k=>{ if(DATA[k]===undefined||DATA[k]===null) delete DATA[k]; });
   Object.keys(DATA).forEach(k=>{ const v=DATA[k]; if(v===undefined||v===null) mem.delete(k); else mem.set(k,JSON.stringify(v)); });
   const own=(s,k)=>s===ls&&typeof k==='string'&&k.indexOf('iat_')===0;
   P.getItem=function(k){ if(own(this,k)) return mem.has(k)?mem.get(k):null; return rg.call(this,k); };
@@ -9412,7 +9415,9 @@ function sendDriversWhatsAppFromPage(){
       if(R.trSrc==='none') bad.push('no driver truck loads saved for this day');
       if(fx&&fx.err) bad.push('OneDrive files not read: '+fx.err);
       if(!fx||fx.busy) bad.push('reading the saved OneDrive files…');
-      warn=`<div style="font-size:.72rem;color:${bad.length?'var(--amber)':'var(--muted)'};padding:2px 2px 8px">${bad.length?'⚠ '+bad.join('; ')+'. Those parts are the ordered quantities, not necessarily what was loaded. ':''}Sources: Loaded edits = ${le.fromFile?'file sent from the Loaded page':hasLd?'saved with the day':'none'}; truck loads = ${R.trSrc==='file'?'files sent to the trucks':R.trSrc==='page'?'saved with the day':'none'}.</div>`; }
+      warn=`<div style="font-size:.72rem;color:${bad.length?'var(--amber)':'var(--muted)'};padding:2px 2px 8px">${bad.length?'⚠ '+bad.join('; ')+'. Those parts are the ordered quantities, not necessarily what was loaded. ':''}Sources: Loaded edits = ${le.fromFile?'file sent from the Loaded page':hasLd?(window.IAT_ARCHIVE.hasLd?'saved with the day':'this device\'s saved copy (Live)'):'none'}; truck loads = ${R.trSrc==='file'?'files sent to the trucks':R.trSrc==='page'?'saved with the day':'none'}.</div>`; }
+    let held=0, heldEd=0; M.list.forEach(g=>{ if(g.off) return; g.lines.forEach(l=>{ if(l.fz&&l.hold){ held++; if(l.changed) heldEd++; } }); });
+    if(held) warn+=`<div style="font-size:.72rem;color:var(--amber);padding:2px 2px 8px">❄ ${held} frozen line${held>1?'s are':' is'} held: its truck was not sent from the ❄ Frozen view yet${heldEd?` (${heldEd} typed differently from the order, counted as typed)`:' (counted as ordered)'}. The numbers above use what is typed on the page; the file sent to OneDrive does not carry held frozen lines.</div>`;
     if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
     const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
     let h=warn+`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
