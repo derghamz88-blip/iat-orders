@@ -930,7 +930,7 @@ body.desk .entry-top,body.desk #pg-entry>*{padding-left:max(14px,calc((100% - 11
   <div class="orders-head" style="flex-wrap:wrap;gap:6px">
     <div style="font-size:.68rem;font-family:var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase">📦 Loaded - what really went on the trucks</div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-      <div class="ld-tabs"><button class="btn btn-sm on" id="ldVmain" onclick="ldView('main')">📦 Orders</button><button class="btn btn-sm" id="ldVfz" onclick="ldView('fz')">❄ Frozen</button></div>
+      <div class="ld-tabs"><button class="btn btn-sm on" id="ldVmain" onclick="ldView('main')">📦 Orders</button><button class="btn btn-sm" id="ldVfz" onclick="ldView('fz')">❄ Frozen</button><button class="btn btn-sm" id="ldVtot" onclick="ldView('tot')">📊 Totals</button></div>
       <select id="ldFam" onchange="ldRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:6px;font-size:.78rem"><option value="all">All</option><option value="fresh">Next Day</option><option value="tender">Tender</option></select>
       <input type="date" id="ldDate" onchange="ldRender()" style="background:var(--s2);color:var(--txt);border:1px solid var(--b2);border-radius:7px;padding:5px;font-size:.78rem">
     </div>
@@ -9307,13 +9307,14 @@ function sendDriversWhatsAppFromPage(){
   }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
   let ldKeys=[], ldGks=[]; const ldOpen=new Set(); let ldViewNow='main';
-  window.ldView=v=>{ ldViewNow=v==='fz'?'fz':'main'; ldRender(); };
+  window.ldView=v=>{ ldViewNow=v==='fz'?'fz':v==='tot'?'tot':'main'; ldRender(); };
   window.ldRender=()=>{
     const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=hdrDate();
-    const c=ldCur(), M=ldModel(c.date,ldViewNow==='fz'?'all':c.fam), body=document.getElementById('ldBody'); if(!body) return;
+    const c=ldCur(), M=ldModel(c.date,ldViewNow==='main'?c.fam:'all'), body=document.getElementById('ldBody'); if(!body) return;
     ldKeys=[]; ldGks=[];
-    ['main','fz'].forEach(v=>{ const b=document.getElementById(v==='fz'?'ldVfz':'ldVmain'); if(b) b.classList.toggle('on',v===ldViewNow); });
-    const fe=document.getElementById('ldFam'); if(fe) fe.style.display=ldViewNow==='fz'?'none':'';
+    ['main','fz','tot'].forEach(v=>{ const b=document.getElementById(v==='fz'?'ldVfz':v==='tot'?'ldVtot':'ldVmain'); if(b) b.classList.toggle('on',v===ldViewNow); });
+    const fe=document.getElementById('ldFam'); if(fe) fe.style.display=ldViewNow==='main'?'':'none';
+    if(ldViewNow==='tot'){ totRender(M,body,c); return; }
     if(ldViewNow==='fz'){ fzRender(M,body,c); return; }
     const sent=(M.st.sent||{});
     let h=sent.at?`<div style="font-size:.72rem;color:var(--teal);padding:4px 2px">✅ last sent ${new Date(sent.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${sent.sig!==ldSig(M)?' · <b style="color:var(--amber)">changed since</b>':''}</div>`:'';
@@ -9346,6 +9347,42 @@ function sendDriversWhatsAppFromPage(){
     });
     body.innerHTML=h; ldSumUpd(M);
   };
+
+  // 📊 Totals (owner 12-31): ONE table of what was really loaded that day, per product: orders after the Loaded edits + every driver's truck load
+  // (his orders AND Extra from the Truck Sales page). An order that sits on a driver's page counts only through that page, so nothing is counted twice.
+  function ldTotals(date,M){
+    const f=tsFile||{}, drvs=new Set(), tmsg=new Set();
+    ['days','own'].forEach(k=>Object.keys((f[k]||{})[date]||{}).forEach(d=>drvs.add(d)));
+    Object.keys(tsState()).forEach(k=>{ const a=k.split('|'); if(a[0]===date&&a[1]&&a[1]!=='items') drvs.add(a[1]); });
+    const D=[...drvs].sort(), T=D.map(d=>tsModel(date,d)); T.forEach(m=>Object.keys(tsList(date,m.drv)).forEach(x=>tmsg.add(x)));
+    const rows=new Map(), row=(p,sz)=>{ const pk=tsPK(p,sz); if(!rows.has(pk)) rows.set(pk,{pk,product:p,size:sz||'',unit:tsUnit(p),ord:0,ordLoad:0,drv:{},total:0}); return rows.get(pk); };
+    M.list.forEach(g=>{ if(g.msg&&tmsg.has(g.msg)) return; g.lines.forEach(l=>{ const r=row(l.product,l.size); r.unit=l.unit||r.unit; r.ord+=l.qty; if(!g.off&&!l.x){ r.ordLoad+=l.load; r.total+=l.load; } }); });
+    T.forEach(m=>{ m.live.forEach(o=>o.lines.forEach(l=>{ if(!l.add) row(l.product,l.size).ord+=l.qty; }));
+      m.lines.forEach(l=>{ const r=row(l.product,l.size); r.drv[m.drv]=(r.drv[m.drv]||0)+l.qty; r.total+=l.qty; }); });
+    const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
+    list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
+    return {D,list};
+  }
+  const totR=x=>Math.round(x*1000)/1000;
+  function totRender(M,body,c){
+    const R=ldTotals(c.date,M), ds=c.date.split('-').reverse().join('/');
+    ldSumUpd(M);
+    if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
+    const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
+    let h=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totCsv()">⬇ Excel (CSV)</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
+    h+=`<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:.78rem;width:100%"><thead><tr style="color:var(--muted);font-size:.68rem"><th style="${th};text-align:left">Product</th><th style="${th}">Ordered</th><th style="${th}">Loaded (orders)</th>${R.D.map(d=>`<th style="${th}">${tsE(d)} truck</th>`).join('')}<th style="${th}">TOTAL</th><th style="${th};text-align:left">Unit</th></tr></thead><tbody>`;
+    const tot={ord:0,ordLoad:0,kg:0,drv:{}};
+    R.list.forEach(r=>{ tot.kg+=r.kg; tot.ord+=r.unit==='tray'?0:r.ord; tot.ordLoad+=r.unit==='tray'?0:r.ordLoad;
+      h+=`<tr><td style="${td};text-align:left">${tsE(r.product)}${r.size?' '+tsE(r.size)+' g':''}</td><td style="${td};color:var(--muted)">${tsF(totR(r.ord))}</td><td style="${td}">${r.ordLoad?tsF(totR(r.ordLoad)):''}</td>${R.D.map(d=>`<td style="${td}">${r.drv[d]?tsF(totR(r.drv[d])):''}</td>`).join('')}<td style="${td};font-weight:700">${tsF(totR(r.total))}</td><td style="${td};text-align:left">${r.unit}${r.unit==='tray'?` <small style="color:var(--muted)">≈ ${tsF(totR(r.kg))} kg</small>`:''}</td></tr>`; });
+    h+=`</tbody></table></div><div style="font-size:.7rem;color:var(--muted);padding:6px 2px">Loaded (orders) = orders after your Loaded edits (cancelled / not loaded = 0). Truck columns = the load of that driver from the Truck Sales page: his orders after your edits + Extra. An order on a truck page is counted once, there. Tender trays are shown in trays with the kg beside them.</div>`;
+    body.innerHTML=h; window._totR=R;
+  }
+  window.totCsv=()=>{ const R=window._totR; if(!R) return; const c=ldCur(), q=x=>'"'+String(x).replace(/"/g,'""')+'"';
+    const rows=[['Product','Size g','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit','kg']].concat(R.list.map(r=>[r.product,r.size,totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit,totR(r.kg)]));
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'})); a.download='loaded_'+c.date+'.csv'; document.body.appendChild(a); a.click(); a.remove(); };
+  window.totCopy=()=>{ const R=window._totR; if(!R) return;
+    const t=[['Product','Ordered','Loaded (orders)',...R.D.map(d=>d+' truck'),'TOTAL','Unit']].concat(R.list.map(r=>[r.product+(r.size?' '+r.size+' g':''),totR(r.ord),totR(r.ordLoad),...R.D.map(d=>totR(r.drv[d]||0)),totR(r.total),r.unit])).map(r=>r.join('\t')).join('\n');
+    try{ navigator.clipboard.writeText(t).then(()=>toast('Copied','ok')); }catch(e){ toast('Copy failed','err'); } };
   const ldResTxt=(l,off)=>off||l.x?'not loaded':l.changed?`loaded ${tsF(l.load)} ${l.unit}${l.e&&l.e.m&&l.e.m!=='kg'?' ('+ldDetail(l.e,l)+')':''}`:'as ordered';
   // for production: cartons / pieces loaded per piece size, from the lines typed as cartons or pieces (kg lines have no carton count)
   function ldCartons(M){
