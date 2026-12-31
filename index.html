@@ -9275,6 +9275,7 @@ function sendDriversWhatsAppFromPage(){
       Object.keys(A).forEach(k=>{ if(k.split('|')[0]<addDaysTs(h,-3)) delete A[k]; });
       const keys=new Set();
       ['days','own'].forEach(f=>Object.entries(tsFile[f]||{}).forEach(([d,byD])=>{ if(isDate(d)&&d>=h) Object.keys(byD||{}).forEach(drv=>{ if(tsFile.auto.includes(drv)) keys.add(d+'|'+drv); }); }));
+      Object.entries(tsState()).forEach(([k,v])=>{ const [d,drv]=k.split('|'); if(isDate(d)&&d>=h&&tsFile.auto.includes(drv)&&((v&&v.extra)||[]).some(l=>Number(l.qty)>0)) keys.add(k); });   // a day with only Extra typed (Habib, owner 12-31)
       for(const k of keys){
         const [date,drv]=k.split('|'), M=tsModel(date,drv);
         if(tsLocked(M.load)) continue;                                  // left Draft in Odoo: never again
