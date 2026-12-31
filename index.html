@@ -9178,7 +9178,8 @@ function sendDriversWhatsAppFromPage(){
     // ── send ──
     const sent=M.st.sent||null, same=sent&&sent.sig===M.sig;
     h+=`<div class="ts-card ts-send"><div>${M.load?tsStatusTxt(M.load):sent?'⏳ sent - waiting for the quotations app on the laptop':'Not sent yet.'}
-      ${sent?`<div class="ts-why">sent ${new Date(sent.at+4*3600000).toISOString().slice(11,16)}${same?'':' · <b style="color:var(--amber)">changed since - send again</b>'}</div>`:''}</div>
+      ${sent?`<div class="ts-why">sent ${new Date(sent.at+4*3600000).toISOString().slice(11,16)}${same?'':' · <b style="color:var(--amber)">changed since - send again</b>'}</div>`:''}
+      ${tsAutoOn(M.drv)?`<div class="ts-why">🔄 The Draft in Odoo follows this page by itself (main laptop, every minute; one row per order in its Note). "Send to truck" = summary in the truck-loads group, then 👍.</div>`:''}</div>
       <button class="btn btn-teal"${dis||(!M.lines.length&&!sent)?' disabled':''} onclick="tsSend()">🚚 ${sent?'Send again':'Send to truck'}</button></div>`;
     body.innerHTML=h;
   }
@@ -9242,7 +9243,7 @@ function sendDriversWhatsAppFromPage(){
       try{
         const t=await tok(); if(!t){ toast('Sign in to OneDrive first (☁)','err'); return; }
         const at=Date.now();
-        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,msgs:M.live.concat(M.autoO.filter(o=>!o.off&&!o.cancelled)).map(o=>o.msg),skip:M.ords.concat(M.autoO).filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
+        const body={date:c.date,driver:c.drv,at,device:DEV,sig:M.sig,lines:M.lines,orders:tsDetail(M),msgs:M.live.concat(M.autoO.filter(o=>!o.off&&!o.cancelled)).map(o=>o.msg),skip:M.ords.concat(M.autoO).filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
         const r=await fetch(G+TS_DIR+'/'+c.date+'_'+c.drv.replace(/[^A-Z0-9]+/g,'_')+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!r.ok) throw new Error('OneDrive '+r.status);
         const x=tsTouch(c.date,c.drv); x.sent={at,sig:M.sig}; tsLearn(c.drv,M.extra.filter(l=>l.load>0),true); tsSave();
@@ -9251,6 +9252,49 @@ function sendDriversWhatsAppFromPage(){
       }catch(e){ toast('⚠ Not sent: '+(e.message||e),'err'); }
     });
   };
+  // ── Draft kept up to date by itself (owner 12-31) ──
+  // For the drivers the quotations app lists in iat_truck_orders.json "auto" (wa_settings.json truck_auto, default KHALID; [] = off),
+  // the MAIN device (the one that runs the orders) writes the same iat_truck_loads/<date>_<DRIVER>.json by itself, a minute after
+  // anything changes (order in / changed / cancelled, Loaded or Truck Sales edit, Extra), with auto:true. The laptop then rewrites the
+  // Draft Truck Sale (lines = one per product, Note = one row per order) and posts NO summary: "Send to truck" stays the step that
+  // posts it (and its 👍 = Load to Truck). Never once the Truck Sale left Draft; the page state (iat_ts) is not touched.
+  const tsAutoOn=drv=>Array.isArray((tsFile||{}).auto)&&tsFile.auto.includes(drv);
+  function tsDetail(M){
+    const ln=l=>({product:l.product,size:l.size||'',qty:Math.round((l.x?0:l.load)*1000)/1000,unit:tsU(l.product,l.x?0:l.load)});
+    const out=M.live.map(o=>({num:o.num,cust:o.customer,msg:o.msg,lines:o.lines.map(ln).filter(l=>l.qty>0)}));
+    const ex=M.extra.filter(l=>l.load>0).map(l=>({...ln(l),note:l.ord&&l.ord.nums&&l.ord.nums.length?'order #'+l.ord.nums.join(' #'):''}));
+    if(ex.length) out.push({num:'',cust:'Extra',lines:ex});
+    return out;
+  }
+  let tsAutoBusy=false;
+  async function tsAutoTick(){
+    if(tsAutoBusy||window.IAT_ARCHIVE||!runsHere()||!tsFile||!Array.isArray(tsFile.auto)||!tsFile.auto.length) return;
+    tsAutoBusy=true;
+    try{
+      const A=LS.get('iat_ts_auto',{})||{}, h=hdrDate(), now=Date.now();
+      Object.keys(A).forEach(k=>{ if(k.split('|')[0]<addDaysTs(h,-3)) delete A[k]; });
+      const keys=new Set();
+      ['days','own'].forEach(f=>Object.entries(tsFile[f]||{}).forEach(([d,byD])=>{ if(isDate(d)&&d>=h) Object.keys(byD||{}).forEach(drv=>{ if(tsFile.auto.includes(drv)) keys.add(d+'|'+drv); }); }));
+      for(const k of keys){
+        const [date,drv]=k.split('|'), M=tsModel(date,drv);
+        if(tsLocked(M.load)) continue;                                  // left Draft in Odoo: never again
+        const orders=tsDetail(M), sig='auto|'+JSON.stringify([date,drv,M.lines,orders]), a=A[k]||{};
+        if(!M.lines.length&&!a.sig&&!(M.st.sent||{}).at) continue;       // nothing for this truck yet: no empty Truck Sale
+        if(a.sig===sig) continue;
+        if(a.seen!==sig){ A[k]={...a,seen:sig,seenAt:now}; continue; }    // changed: wait one more minute (typing on a phone)
+        const t=await tok(); if(!t) break;
+        const body={date,driver:drv,at:now,device:DEV,auto:true,sig,lines:M.lines,orders,
+          msgs:M.live.concat(M.autoO.filter(o=>!o.off&&!o.cancelled)).map(o=>o.msg),skip:M.ords.concat(M.autoO).filter(o=>o.off).map(o=>o.msg),custs:M.live.map(o=>o.customer),extra:M.extra.some(l=>l.load>0)};
+        const r=await fetch(G+TS_DIR+'/'+date+'_'+drv.replace(/[^A-Z0-9]+/g,'_')+'.json:/content',{method:'PUT',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(!r.ok) throw new Error('OneDrive '+r.status);
+        A[k]={sig,at:now};
+      }
+      LS.set('iat_ts_auto',A);
+    }catch(e){ console.warn('truck auto',e); }
+    finally{ tsAutoBusy=false; }
+  }
+  window.tsAutoDetail=(d,drv)=>tsDetail(tsModel(d,drv));            // for a check from the console
+  setTimeout(tsAutoTick,20000); setInterval(tsAutoTick,60000);
   // ══ 📦 LOADED (tab "Loaded", owner 12-24) ══
   // Around 2 AM production sends photos of what was really loaded and a person types it into the quotations. Here the supervisor
   // types it instead: every Next Day / Tender order of the day, one customer after another, Ordered on the left, Loaded on the
