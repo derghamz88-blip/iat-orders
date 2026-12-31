@@ -9398,7 +9398,7 @@ function sendDriversWhatsAppFromPage(){
     const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
     list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
     const S=new Map();                                  // simple view: one line per product, sizes added together, everything in kg (trays = tray size x trays)
-    list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=nm==='KG'?'Tender (loose kg)':nm==='Chicken'?'Chicken (whole, fresh)':nm; const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; S.set(nm2,a); });
+    list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=nm; const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; S.set(nm2,a); });
     return {D,list,listed:tmsg.size>0,trSrc,fx,simple:[...S.values()].filter(a=>a.kg>0)};
   }
   const totR=x=>Math.round(x*1000)/1000;
