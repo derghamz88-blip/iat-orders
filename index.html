@@ -25,7 +25,7 @@
   const r=b.ranges||{};
   const DATA={iat_orders:b.orders,iat_to:b.tenderOrders,iat_c:b.customers,iat_p:b.products,iat_d:b.drivers,
     iat_tp:b.tenderProds,iat_freq:b.freq,iat_pg:b.priceGroups,iat_cg:b.custGroups,iat_inv:b.invoices,
-    iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_drvmap:b.drvMap||{},iat_drvmap_seeded:true,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
+    iat_dispatch:b.dispatch,iat_waorder:b.driverOrder,iat_ts:b.truckSales,iat_ld:b.loaded,iat_ts_file:b.truckFile,iat_drvmap:b.drvMap||{},iat_drvmap_seeded:true,iat_pfrom:r.pfrom,iat_pto:r.pto,iat_tpr_from:r.tpfrom,iat_tpr_to:r.tpto};
   Object.keys(DATA).forEach(k=>{ const v=DATA[k]; if(v===undefined||v===null) mem.delete(k); else mem.set(k,JSON.stringify(v)); });
   const own=(s,k)=>s===ls&&typeof k==='string'&&k.indexOf('iat_')===0;
   P.getItem=function(k){ if(own(this,k)) return mem.has(k)?mem.get(k):null; return rg.call(this,k); };
@@ -1700,6 +1700,8 @@ function buildBackupObj(){
     driverOrder: LS.get('iat_waorder',null), // توزيع وترتيب السائقين (WA Send)
     drvMap: LS.get('iat_drvmap',{}),         // driver of each customer per day (kept when new orders come)
     truckSales: LS.get('iat_ts',{}),         // Truck Sales page: loaded quantities, extra, what was sent (per day + driver)
+    loaded: LS.get('iat_ld',{}),             // 📦 Loaded page edits (per day), so 📊 Totals works on an archived day (owner 12-31)
+    truckFile: LS.get('iat_ts_file',null),   // orders listed on each driver's Truck Sales page (from the quotations app)
     ranges:{
       pfrom: LS.get('iat_pfrom','1'),
       pto:   LS.get('iat_pto','100'),
@@ -9059,6 +9061,7 @@ function sendDriversWhatsAppFromPage(){
   }
   let tsStat={ok:null,at:0,err:''};                                    // last try to read the orders list (shown on the page: a phone that cannot read it stays on an old copy)
   async function tsRead(force,interactive){
+    if(window.IAT_ARCHIVE) return;               // an archived day keeps ITS orders list (saved in the snapshot), never today's file
     if(tsBusy||(!force&&Date.now()-tsFileAt<25000)) return; tsBusy=true;
     try{ const t=interactive?await getODToken():await tok();
       if(!t){ tsStat={ok:false,at:Date.now(),err:'not signed in to OneDrive on this device'}; return; }
@@ -9305,11 +9308,13 @@ function sendDriversWhatsAppFromPage(){
       g.changed=g.off||g.lines.some(l=>l.changed&&!l.hold); });
     return {date,st,list,changed:list.filter(g=>g.changed)};
   }
+  // archive: the day of the snapshot = the day most of its orders belong to
+  function arcDay(){ const c={}; (orders||[]).concat(tenderOrders||[]).forEach(r=>{ if(isDate(r.day)) c[r.day]=(c[r.day]||0)+1; }); const k=Object.keys(c).sort((a,b)=>c[b]-c[a]); return k[0]||hdrDate(); }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
   let ldKeys=[], ldGks=[]; const ldOpen=new Set(); let ldViewNow='main';
   window.ldView=v=>{ ldViewNow=v==='fz'?'fz':v==='tot'?'tot':'main'; ldRender(); };
   window.ldRender=()=>{
-    const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=hdrDate();
+    const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=window.IAT_ARCHIVE?arcDay():hdrDate();
     const c=ldCur(), M=ldModel(c.date,ldViewNow==='main'?c.fam:'all'), body=document.getElementById('ldBody'); if(!body) return;
     ldKeys=[]; ldGks=[];
     ['main','fz','tot'].forEach(v=>{ const b=document.getElementById(v==='fz'?'ldVfz':v==='tot'?'ldVtot':'ldVmain'); if(b) b.classList.toggle('on',v===ldViewNow); });
@@ -9356,22 +9361,24 @@ function sendDriversWhatsAppFromPage(){
     Object.keys(tsState()).forEach(k=>{ const a=k.split('|'); if(a[0]===date&&a[1]&&a[1]!=='items') drvs.add(a[1]); });
     const D=[...drvs].sort(), T=D.map(d=>tsModel(date,d)); T.forEach(m=>Object.keys(tsList(date,m.drv)).forEach(x=>tmsg.add(x)));
     const rows=new Map(), row=(p,sz)=>{ const pk=tsPK(p,sz); if(!rows.has(pk)) rows.set(pk,{pk,product:p,size:sz||'',unit:tsUnit(p),ord:0,ordLoad:0,drv:{},total:0}); return rows.get(pk); };
-    M.list.forEach(g=>{ if(g.msg&&tmsg.has(g.msg)) return; g.lines.forEach(l=>{ const r=row(l.product,l.size); r.unit=l.unit||r.unit; r.ord+=l.qty; if(!g.off&&!l.x){ r.ordLoad+=l.load; r.total+=l.load; } }); });
+    M.list.forEach(g=>{ if(g.msg&&tmsg.has(g.msg)) return; g.lines.forEach(l=>{ const r=row(l.product,l.size); r.ord+=l.qty; if(!g.off&&!l.x){ r.ordLoad+=l.load; r.total+=l.load; } }); });
     T.forEach(m=>{ m.live.forEach(o=>o.lines.forEach(l=>{ if(!l.add) row(l.product,l.size).ord+=l.qty; }));
       m.lines.forEach(l=>{ const r=row(l.product,l.size); r.drv[m.drv]=(r.drv[m.drv]||0)+l.qty; r.total+=l.qty; }); });
     const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
     list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
     const S=new Map();                                  // simple view: one line per product, sizes added together, everything in kg (trays = tray size x trays)
-    list.forEach(r=>{ const a=S.get(r.product)||{product:r.product,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray') a.trays+=r.total; S.set(r.product,a); });
-    return {D,list,simple:[...S.values()].filter(a=>a.kg>0)};
+    list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=nm==='KG'?'Tender (loose kg)':nm==='Chicken'?'Chicken (whole, fresh)':nm; const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; S.set(nm2,a); });
+    return {D,list,listed:tmsg.size>0,simple:[...S.values()].filter(a=>a.kg>0)};
   }
   const totR=x=>Math.round(x*1000)/1000;
   function totRender(M,body,c){
     const R=ldTotals(c.date,M), ds=c.date.split('-').reverse().join('/');
     ldSumUpd(M);
+    const hasLd=Object.keys(ldEntry(c.date,false).e).length>0||Object.keys(ldEntry(c.date,false).off).length>0, hasTs=R.D.length>0;
+    const warn=(!hasLd||!hasTs||!R.listed)&&window.IAT_ARCHIVE?`<div style="font-size:.72rem;color:var(--amber);padding:2px 2px 8px">⚠ This saved day holds ${hasLd||hasTs?'only part of':'none of'} the Loaded and Truck Sales data (${hasLd?'':'no Loaded edits'}${!hasLd&&!hasTs?', ':''}${hasTs?'':'no driver truck pages'}): the numbers are the ordered quantities${hasTs?' and the truck Extra':''}, not necessarily what was loaded.${hasTs&&!R.listed?' The orders of the driver pages are not saved, so his tender / own orders can count twice.':''}</div>`:'';
     if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
     const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
-    let h=`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
+    let h=warn+`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
     h+=`<div style="display:flex;gap:6px;align-items:center;padding:2px 2px 6px;flex-wrap:wrap"><b style="font-size:.8rem">${ds} - loaded, one table</b><button class="btn btn-sm" onclick="totCsv()">⬇ Excel (CSV)</button><button class="btn btn-sm" onclick="totCopy()">📋 Copy</button></div>`;
     h+=`<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:.78rem;width:100%"><thead><tr style="color:var(--muted);font-size:.68rem"><th style="${th};text-align:left">Product</th><th style="${th}">Ordered</th><th style="${th}">Loaded (orders)</th>${R.D.map(d=>`<th style="${th}">${tsE(d)} truck</th>`).join('')}<th style="${th}">TOTAL</th><th style="${th};text-align:left">Unit</th></tr></thead><tbody>`;
     const tot={ord:0,ordLoad:0,kg:0,drv:{}};
