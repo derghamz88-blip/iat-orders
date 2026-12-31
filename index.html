@@ -9308,6 +9308,25 @@ function sendDriversWhatsAppFromPage(){
       g.changed=g.off||g.lines.some(l=>l.changed&&!l.hold); });
     return {date,st,list,changed:list.filter(g=>g.changed)};
   }
+  // archive fallback (owner 12-31): a snapshot saved before the Loaded / Truck Sales pages stored their state has no `loaded` / `truckFile`.
+  // Then the files those pages wrote to OneDrive are read for that day: iat_loaded/<date>.json (Loaded edits as sent) and
+  // iat_truck_loads/<date>_<DRIVER>.json (each truck load as sent, `msgs` = the orders it covers, `skip` = taken off). Read only.
+  const arcFx={};
+  function arcInject(date){
+    const x=arcFx[date]; if(!window.IAT_ARCHIVE||!x||!x.ld||!x.ld.sig) return;
+    const cur=ldEntry(date,false); if(Object.keys(cur.e).length||Object.keys(cur.off).length) return;       // the snapshot has its own Loaded state
+    let a=[]; try{ a=JSON.parse(x.ld.sig); }catch(e){ return; }
+    const st=ldEntry(date,true); a.forEach(([gk,off,ls])=>{ if(off) st.off[gk]={on:true,t:1}; (ls||[]).forEach(([k,v,xx])=>{ st.e[k]={m:'kg',q:v,x:!!xx,t:1}; }); }); st.fromFile=true;
+  }
+  async function arcEnsure(date){
+    if(!window.IAT_ARCHIVE||arcFx[date]) return; arcFx[date]={busy:true};
+    try{ const t=await tok(); if(!t){ arcFx[date]={done:true,err:'not signed in to OneDrive (☁)'}; ldRender(); return; }
+      const ld=await readJSON(LD_DIR+'/'+date+'.json',t).catch(()=>null), loads={};
+      await Promise.all((drivers||[]).map(async d=>{ const D=String(d).trim().toUpperCase(), j=await readJSON(TS_DIR+'/'+date+'_'+D.replace(/[^A-Z0-9]+/g,'_')+'.json',t).catch(()=>null); if(j&&Array.isArray(j.lines)) loads[D]=j; }));
+      arcFx[date]={done:true,ld,loads}; }
+    catch(e){ arcFx[date]={done:true,err:String((e&&e.message)||e).slice(0,80)}; }
+    arcInject(date); ldRender();
+  }
   // archive: the day of the snapshot = the day most of its orders belong to
   function arcDay(){ const c={}; (orders||[]).concat(tenderOrders||[]).forEach(r=>{ if(isDate(r.day)) c[r.day]=(c[r.day]||0)+1; }); const k=Object.keys(c).sort((a,b)=>c[b]-c[a]); return k[0]||hdrDate(); }
   const ldCur=()=>{ const d=document.getElementById('ldDate'), f=document.getElementById('ldFam'); return {date:(d&&isDate(d.value))?d.value:hdrDate(),fam:f?f.value:'all'}; };
@@ -9315,7 +9334,8 @@ function sendDriversWhatsAppFromPage(){
   window.ldView=v=>{ ldViewNow=v==='fz'?'fz':v==='tot'?'tot':'main'; ldRender(); };
   window.ldRender=()=>{
     const d=document.getElementById('ldDate'); if(d&&!isDate(d.value)) d.value=window.IAT_ARCHIVE?arcDay():hdrDate();
-    const c=ldCur(), M=ldModel(c.date,ldViewNow==='main'?c.fam:'all'), body=document.getElementById('ldBody'); if(!body) return;
+    const c=ldCur(); if(window.IAT_ARCHIVE){ arcInject(c.date); arcEnsure(c.date); }
+    const M=ldModel(c.date,ldViewNow==='main'?c.fam:'all'), body=document.getElementById('ldBody'); if(!body) return;
     ldKeys=[]; ldGks=[];
     ['main','fz','tot'].forEach(v=>{ const b=document.getElementById(v==='fz'?'ldVfz':v==='tot'?'ldVtot':'ldVmain'); if(b) b.classList.toggle('on',v===ldViewNow); });
     const fe=document.getElementById('ldFam'); if(fe) fe.style.display=ldViewNow==='main'?'':'none';
@@ -9359,23 +9379,40 @@ function sendDriversWhatsAppFromPage(){
     const f=tsFile||{}, drvs=new Set(), tmsg=new Set();
     ['days','own'].forEach(k=>Object.keys((f[k]||{})[date]||{}).forEach(d=>drvs.add(d)));
     Object.keys(tsState()).forEach(k=>{ const a=k.split('|'); if(a[0]===date&&a[1]&&a[1]!=='items') drvs.add(a[1]); });
-    const D=[...drvs].sort(), T=D.map(d=>tsModel(date,d)); T.forEach(m=>Object.keys(tsList(date,m.drv)).forEach(x=>tmsg.add(x)));
+    let D=[...drvs].sort(), T=D.map(d=>tsModel(date,d)); T.forEach(m=>Object.keys(tsList(date,m.drv)).forEach(x=>tmsg.add(x)));
+    const fx=window.IAT_ARCHIVE?arcFx[date]:null; let trSrc=tmsg.size?'page':'none';
+    if(!tmsg.size&&fx&&fx.loads&&Object.keys(fx.loads).length){                // no orders list in the snapshot: the loads as they were sent
+      trSrc='file'; D=Object.keys(fx.loads).sort(); const fm=[];
+      T=D.map(d=>{ const j=fx.loads[d]; (j.msgs||[]).concat(j.skip||[]).forEach(m=>tmsg.add(m));
+        (j.msgs||[]).forEach(m=>{ const o=tsLinesOf(m); if(o) o.lines.forEach(l=>fm.push(l)); });
+        return {drv:d,live:[],lines:(j.lines||[]).map(l=>({product:l.product,size:l.size||'',qty:Number(l.qty)||0,unit:l.unit||tsUnit(l.product),kind:l.kind}))}; });
+      T.fm=fm; }
     const rows=new Map(), row=(p,sz)=>{ const pk=tsPK(p,sz); if(!rows.has(pk)) rows.set(pk,{pk,product:p,size:sz||'',unit:tsUnit(p),ord:0,ordLoad:0,drv:{},total:0}); return rows.get(pk); };
-    M.list.forEach(g=>{ if(g.msg&&tmsg.has(g.msg)) return; g.lines.forEach(l=>{ const r=row(l.product,l.size); r.ord+=l.qty; if(!g.off&&!l.x){ r.ordLoad+=l.load; r.total+=l.load; } }); });
+    // an order written under a driver's own name ("HABIB tender") that his load already holds as Extra (same product, at least that quantity) is his load, not another sale
+    const ownLoad=(g,l)=>{ const m=D.findIndex(d=>new RegExp('^'+d.replace(/[^A-Z0-9]/gi,'.')+'(\\s*\\d+)?$','i').test(String(g.customer).trim())); if(m<0) return false;
+      return T[m].lines.some(x=>tsPK(x.product,x.size)===tsPK(l.product,l.size)&&x.qty>=l.qty); };
+    M.list.forEach(g=>{ if(g.msg&&tmsg.has(g.msg)) return; g.lines.forEach(l=>{ if(ownLoad(g,l)){ row(l.product,l.size).ord+=0; return; } const r=row(l.product,l.size); r.ord+=l.qty; if(!g.off&&!l.x){ r.ordLoad+=l.load; r.total+=l.load; } }); });
+    (T.fm||[]).forEach(l=>{ row(l.product,l.size).ord+=l.qty; });
     T.forEach(m=>{ m.live.forEach(o=>o.lines.forEach(l=>{ if(!l.add) row(l.product,l.size).ord+=l.qty; }));
       m.lines.forEach(l=>{ const r=row(l.product,l.size); r.drv[m.drv]=(r.drv[m.drv]||0)+l.qty; r.total+=l.qty; }); });
     const list=[...rows.values()].filter(r=>r.total>0||r.ord>0).sort((a,b)=>a.product.localeCompare(b.product)||String(a.size).localeCompare(String(b.size)));
     list.forEach(r=>{ r.kg=r.unit==='tray'?ldW({tender:true,unit:'tray',product:r.product},r.total):r.total; });
     const S=new Map();                                  // simple view: one line per product, sizes added together, everything in kg (trays = tray size x trays)
     list.forEach(r=>{ const nm=r.unit==='tray'&&/\s500$/.test(r.product)?r.product.replace(/\s+500$/,''):r.product, nm2=nm==='KG'?'Tender (loose kg)':nm==='Chicken'?'Chicken (whole, fresh)':nm; const a=S.get(nm2)||{product:nm2,kg:0,trays:0}; a.kg+=r.kg; if(r.unit==='tray'&&!/\s500$/.test(r.product)) a.trays+=r.total; S.set(nm2,a); });
-    return {D,list,listed:tmsg.size>0,simple:[...S.values()].filter(a=>a.kg>0)};
+    return {D,list,listed:tmsg.size>0,trSrc,fx,simple:[...S.values()].filter(a=>a.kg>0)};
   }
   const totR=x=>Math.round(x*1000)/1000;
   function totRender(M,body,c){
     const R=ldTotals(c.date,M), ds=c.date.split('-').reverse().join('/');
     ldSumUpd(M);
-    const hasLd=Object.keys(ldEntry(c.date,false).e).length>0||Object.keys(ldEntry(c.date,false).off).length>0, hasTs=R.D.length>0;
-    const warn=(!hasLd||!hasTs||!R.listed)&&window.IAT_ARCHIVE?`<div style="font-size:.72rem;color:var(--amber);padding:2px 2px 8px">⚠ This saved day holds ${hasLd||hasTs?'only part of':'none of'} the Loaded and Truck Sales data (${hasLd?'':'no Loaded edits'}${!hasLd&&!hasTs?', ':''}${hasTs?'':'no driver truck pages'}): the numbers are the ordered quantities${hasTs?' and the truck Extra':''}, not necessarily what was loaded.${hasTs&&!R.listed?' The orders of the driver pages are not saved, so his tender / own orders can count twice.':''}</div>`:'';
+    const le=ldEntry(c.date,false), hasLd=Object.keys(le.e).length>0||Object.keys(le.off).length>0, fx=R.fx;
+    let warn='';
+    if(window.IAT_ARCHIVE){ const bad=[];
+      if(!hasLd) bad.push('no Loaded edits saved for this day');
+      if(R.trSrc==='none') bad.push('no driver truck loads saved for this day');
+      if(fx&&fx.err) bad.push('OneDrive files not read: '+fx.err);
+      if(!fx||fx.busy) bad.push('reading the saved OneDrive files…');
+      warn=`<div style="font-size:.72rem;color:${bad.length?'var(--amber)':'var(--muted)'};padding:2px 2px 8px">${bad.length?'⚠ '+bad.join('; ')+'. Those parts are the ordered quantities, not necessarily what was loaded. ':''}Sources: Loaded edits = ${le.fromFile?'file sent from the Loaded page':hasLd?'saved with the day':'none'}; truck loads = ${R.trSrc==='file'?'files sent to the trucks':R.trSrc==='page'?'saved with the day':'none'}.</div>`; }
     if(!R.list.length){ body.innerHTML='<div class="empty"><div class="ei">📊</div><p>No orders for this day here. The orders of a past day are only on screen while its archive is open.</p></div>'; return; }
     const th='padding:5px 6px;text-align:right;white-space:nowrap', td='padding:5px 6px;text-align:right;border-top:1px solid var(--b2)';
     let h=warn+`<div style="border:1px solid var(--b2);border-radius:8px;padding:6px 10px;margin-bottom:10px;max-width:420px"><div style="font-size:.7rem;color:var(--muted);margin-bottom:4px">${ds} - what left the company (kg, all sizes added)</div><table style="border-collapse:collapse;font-size:.85rem;width:100%">${R.simple.map(a=>`<tr><td style="padding:3px 0">${tsE(a.product)}</td><td style="text-align:right;font-weight:700">${tsF(totR(a.kg))} kg${a.trays?` <small style="color:var(--muted);font-weight:400">(${tsF(a.trays)} trays)</small>`:''}</td></tr>`).join('')}</table></div>`;
